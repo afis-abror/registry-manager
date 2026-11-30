@@ -29,7 +29,7 @@ function statusProps(label?: string) {
 export function TableSkeleton({ rows = 6, columns = 4, label }: { rows?: number; columns?: number; label?: string }) {
   const hide = (i: number) => (i >= 2 ? "hidden sm:block" : "");
   return (
-    <div {...statusProps(label)} className="overflow-hidden rounded-lg border border-border bg-card">
+    <div {...statusProps(label)} className="skeleton-enter overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex h-9 items-center gap-6 border-b border-border px-4">
         {Array.from({ length: columns }, (_, i) => (
           <Skeleton key={i} className={cn("h-3 flex-1", i === 0 && "flex-[2]", hide(i))} />
@@ -52,7 +52,7 @@ export function TableSkeleton({ rows = 6, columns = 4, label }: { rows?: number;
 /** Breadcrumb, title, and the line under it, as `PageHeader` lays them out. */
 export function PageHeaderSkeleton({ crumbs = true, actions = 0 }: { crumbs?: boolean; actions?: number }) {
   return (
-    <div className="mb-6 grid gap-2" aria-hidden="true">
+    <div className="skeleton-enter mb-6 grid gap-2" aria-hidden="true">
       {crumbs ? <Skeleton className="h-4 w-56 max-w-full" /> : null}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-2">
@@ -74,7 +74,7 @@ export function PageHeaderSkeleton({ crumbs = true, actions = 0 }: { crumbs?: bo
 /** Provider cards: name and kind, the auth lines, and the button row. */
 export function CardGridSkeleton({ count = 3, label }: { count?: number; label?: string }) {
   return (
-    <div {...statusProps(label)} className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <div {...statusProps(label)} className="skeleton-enter grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5">
           <div className="flex items-start justify-between gap-3">
@@ -101,7 +101,7 @@ export function CardGridSkeleton({ count = 3, label }: { count?: number; label?:
 /** Rows of a divided list, such as retention rules: a title line and a detail line. */
 export function ListRowsSkeleton({ rows = 3, label }: { rows?: number; label?: string }) {
   return (
-    <div {...statusProps(label)} className="divide-y divide-border border-t border-border">
+    <div {...statusProps(label)} className="skeleton-enter divide-y divide-border border-t border-border">
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="flex items-center justify-between gap-4 px-4 py-4">
           <div className="grid flex-1 gap-2">

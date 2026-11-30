@@ -111,6 +111,21 @@ update, so the Docker Hub provider stays read-only; do not add the
 undocumented `DELETE /v2/repositories/...` routes the Hub web UI uses unless
 the user asks for exactly that.
 
+## OCI registry and zot API reference
+
+The OCI provider follows the OCI Distribution Spec
+(`github.com/opencontainers/distribution-spec`, `spec.md`). zot's search
+extension follows `pkg/extensions/search/schema.graphql` in
+`github.com/project-zot/zot`; the field names in `crates/oci/src/zot.rs`
+mirror it. Two things the docs do not say and a live zot showed: "never
+pulled" is `1970-01-01T00:00:00Z`, and `Platform.Arch` carries the variant
+(`arm64/v8`). `offset` in `requestedPage` counts items, not pages.
+
+Try changes against the local registries (`scripts/dev-registries.sh`),
+which hold copies of
+public images and may be written to. Someone's real self-hosted registry is
+a live account like any other: only `GET` by default.
+
 ---
 
 ## MANDATORY: only `main` may change a version

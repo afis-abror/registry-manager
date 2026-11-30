@@ -236,8 +236,9 @@ impl From<WireRepository> for Repository {
             description: w.description,
             created_at: non_empty(w.added_at),
             updated_at: non_empty(w.updated_at),
-            pull_count: w.pull_count,
+            pull_count: Some(w.pull_count),
             artifact_count: Some(w.artifact_count),
+            archived: false,
         }
     }
 }
@@ -304,6 +305,8 @@ impl From<WireArtifact> for Artifact {
                 .collect(),
             pushed_at: non_empty(w.push_time),
             pulled_at: pulled(w.pull_time),
+            // The Vultr API does not list the images inside an index.
+            platforms: None,
         }
     }
 }

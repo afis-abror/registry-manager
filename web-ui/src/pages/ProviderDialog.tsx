@@ -18,7 +18,7 @@ interface Props {
   onSaved?: (provider: Provider) => void;
 }
 
-const METHOD_LABEL: Record<AuthMethod, string> = { api_key: "API key", oauth2: "OAuth2" };
+const METHOD_LABEL: Record<AuthMethod, string> = { api_key: "API key", oauth2: "OAuth2", anonymous: "Anonymous" };
 
 export function ProviderDialog({ open, onOpenChange, provider, onSaved }: Props) {
   const editing = Boolean(provider);
@@ -32,16 +32,17 @@ export function ProviderDialog({ open, onOpenChange, provider, onSaved }: Props)
   const [apiKey, setApiKey] = useState("");
   const [account, setAccount] = useState(provider?.account ?? "");
   const [orgs, setOrgs] = useState(provider?.namespaces.join(", ") ?? "");
+  const [endpoint, setEndpoint] = useState(provider?.endpoint ?? "");
   const save = useSaveProvider();
   const start = useStartOAuth();
   const oauth = useOAuthConfig(open && method === "oauth2");
   const switching = editing && method !== provider?.auth_method;
   const brand = info?.short_name ?? "the provider";
 
-  const methods = (info?.auth_methods ?? [{ method: "api_key" as const, available: true }]).map((m) => {
+  const methods = (info?.auth_methods ?? [{ method: "api_key" as const, label: "API key", available: true }]).map((m) => {
     // An existing OAuth2 provider can still be edited if the server lost its client.
     const usable = m.available || (editing && provider?.auth_method === m.method);
-    return { value: m.method, label: METHOD_LABEL[m.method], disabled: !usable, title: usable ? undefined : "Not configured on this server" };
+    return { value: m.method, label: m.label || METHOD_LABEL[m.method], disabled: !usable, title: usable ? undefined : "Not configured on this server" };
   });
   const methodUsable = methods.some((m) => m.value === method && !m.disabled);
 
@@ -49,7 +50,8 @@ export function ProviderDialog({ open, onOpenChange, provider, onSaved }: Props)
     e.preventDefault();
     const input: ProviderInput = { name: shownName, kind, auth_method: method };
     if (method === "api_key" && apiKey) input.api_key = apiKey;
-    if (info?.account_label) input.account = account;
+    if (info?.account_label) input.account = method === "api_key" ? account : "";
+    if (info?.takes_endpoint) input.endpoint = endpoint;
     if (info?.takes_namespaces) input.namespaces = orgs.split(/[\s,]+/).filter(Boolean);
     let saved: Provider;
     try {
@@ -110,7 +112,20 @@ export function ProviderDialog({ open, onOpenChange, provider, onSaved }: Props)
               <Segmented id="provider-auth" aria-label="Authentication" value={method} onValueChange={setMethod} options={methods} />
             </Field>
           ) : null}
-          {info?.account_label ? (
+          {info?.takes_endpoint ? (
+            <Field label="Endpoint" htmlFor="provider-endpoint" hint="The registry's address, without /v2/. Checked before saving.">
+              <Input
+                id="provider-endpoint"
+                inputMode="url"
+                value={endpoint}
+                onChange={(e) => setEndpoint(e.target.value)}
+                placeholder="https://registry.example.com"
+                autoComplete="off"
+                required
+              />
+            </Field>
+          ) : null}
+          {info?.account_label && method === "api_key" ? (
             <Field label={info.account_label} htmlFor="provider-account">
               <Input id="provider-account" value={account} onChange={(e) => setAccount(e.target.value)} autoComplete="username" required />
             </Field>

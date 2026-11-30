@@ -38,5 +38,34 @@ services:
     ports:
       - "8080:8080"
 
+  # Local registries to try the OCI and zot providers against. Not started
+  # by default: `scripts/dev-registries.sh` makes zot's login file, starts
+  # both, and fills them. Add them in the UI with the
+  # endpoints http://zot:5000 (user dev / dev-pass, or anonymous read) and
+  # http://distribution:5000 (anonymous).
+  zot:
+    image: ghcr.io/project-zot/zot:v2.1.23
+    container_name: registry-dev-zot
+    profiles: ["dev"]
+    volumes:
+      - ./dev/zot/config.json:/etc/zot/config.json:ro
+      - ./dev/zot/htpasswd:/etc/zot/htpasswd:ro
+      - registry-dev-zot:/var/lib/registry
+    ports:
+      - "5050:5000"
+
+  distribution:
+    image: registry:2.8.3
+    container_name: registry-dev-distribution
+    profiles: ["dev"]
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    volumes:
+      - registry-dev-distribution:/var/lib/registry
+    ports:
+      - "5051:5000"
+
 volumes:
   registry-pgdata:
+  registry-dev-zot:
+  registry-dev-distribution:

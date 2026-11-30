@@ -16,6 +16,7 @@ pub use rate::RateLimiter;
 /// Everything Vultr supports beyond listing and deleting images.
 pub const CAPABILITIES: registry::Capabilities = registry::Capabilities {
     delete_images: true,
+    delete_repositories: true,
     manage_registries: true,
     repository_description: true,
     robots: true,

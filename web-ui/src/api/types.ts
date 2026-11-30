@@ -29,11 +29,13 @@ export interface UserView {
   grants: number;
   created_at: number;
 }
-export type ProviderKind = "vultr" | "docker_hub";
-export type AuthMethod = "api_key" | "oauth2";
+export type ProviderKind = "vultr" | "docker_hub" | "zot" | "oci";
+export type AuthMethod = "api_key" | "oauth2" | "anonymous";
 
 export interface Capabilities {
   delete_images: boolean;
+  /** The OCI Distribution API has no repository delete. */
+  delete_repositories: boolean;
   manage_registries: boolean;
   repository_description: boolean;
   robots: boolean;
@@ -47,10 +49,14 @@ export interface Provider {
   kind: ProviderKind;
   auth_method: AuthMethod;
   kind_label: string;
+  /** The auth method as this kind names it ("Username + password"). */
+  auth_label: string;
   /** Account the key belongs to (Docker ID), for kinds that need one. */
   account: string | null;
   /** Extra namespaces browsed besides the account's own. */
   namespaces: string[];
+  /** Registry URL, for self-hosted kinds (OCI, zot). */
+  endpoint: string | null;
   connected: boolean;
   secret_hint: string | null;
   token_expires_at: number | null;
@@ -67,7 +73,9 @@ export interface ProviderKindInfo {
   secret_label: string;
   account_label: string | null;
   takes_namespaces: boolean;
-  auth_methods: { method: AuthMethod; available: boolean }[];
+  /** Self-hosted: the user gives the registry's URL. */
+  takes_endpoint: boolean;
+  auth_methods: { method: AuthMethod; label: string; available: boolean }[];
 }
 
 export interface ProviderInput {
@@ -77,6 +85,7 @@ export interface ProviderInput {
   api_key?: string;
   account?: string;
   namespaces?: string[];
+  endpoint?: string;
 }
 
 export interface Paged<T> {
@@ -127,8 +136,11 @@ export interface Repository {
   description: string;
   created_at: string | null;
   updated_at: string | null;
-  pull_count: number;
+  /** Null where the registry counts no pulls (OCI). */
+  pull_count: number | null;
   artifact_count: number | null;
+  /** Kept and pullable, closed to pushes (Docker Hub). */
+  archived?: boolean;
 }
 
 export interface Tag {
@@ -146,6 +158,15 @@ export interface Artifact {
   tags: Tag[];
   pushed_at: string | null;
   pulled_at: string | null;
+  /** Null when the provider does not list the images inside an index. */
+  platforms?: Platform[] | null;
+}
+
+export interface Platform {
+  os: string;
+  architecture: string;
+  variant: string | null;
+  size_bytes: number | null;
 }
 
 export interface Robot {

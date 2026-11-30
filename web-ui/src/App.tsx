@@ -3,15 +3,16 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { RequireAuth } from "./components/RequireAuth";
 import Login from "./pages/Login";
+import { pageLoaders } from "./pages/loaders";
 import { useIsAdmin } from "./store/auth";
 
-const Providers = lazy(() => import("./pages/Providers"));
-const Registries = lazy(() => import("./pages/Registries"));
-const RegistryDetail = lazy(() => import("./pages/RegistryDetail"));
-const RepositoryDetail = lazy(() => import("./pages/RepositoryDetail"));
-const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
-const Account = lazy(() => import("./pages/Account"));
-const Users = lazy(() => import("./pages/Users"));
+const Providers = lazy(pageLoaders.Providers);
+const Registries = lazy(pageLoaders.Registries);
+const RegistryDetail = lazy(pageLoaders.RegistryDetail);
+const RepositoryDetail = lazy(pageLoaders.RepositoryDetail);
+const OAuthCallback = lazy(pageLoaders.OAuthCallback);
+const Account = lazy(pageLoaders.Account);
+const Users = lazy(pageLoaders.Users);
 
 /** The server refuses these routes to users anyway; send them home instead. */
 function AdminOnly({ children }: { children: ReactNode }) {

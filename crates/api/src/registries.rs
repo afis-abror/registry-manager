@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::auth::AuthUser;
 use crate::connect::with_provider;
 use crate::error::{ApiError, ApiResult};
+use crate::newest;
 use crate::state::AppState;
 
 type Res<T> = ApiResult<Json<T>>;
@@ -119,7 +120,7 @@ pub async fn delete_registry(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `GET .../registries/{rid}/repositories`.
+/// `GET .../registries/{rid}/repositories`, most recently updated first.
 ///
 /// # Errors
 ///
@@ -130,7 +131,14 @@ pub async fn list_repositories(
     Path((pid, rid)): Path<(String, String)>,
     Query(page): Query<Page>,
 ) -> Res<Paged<Repository>> {
-    with_provider!(s, pid, |p| p.list_repositories(&rid, &page)).map(Json)
+    let rid = &rid;
+    with_provider!(s, pid, |p| newest::list(
+        &page,
+        |pg: Page| async move { p.list_repositories(rid, &pg).await },
+        |r: &Repository| newest::millis(r.updated_at.as_deref()),
+        |_| {},
+    ))
+    .map(Json)
 }
 
 /// `GET .../repositories/{image}`. `image` arrives percent-decoded, so
@@ -188,7 +196,7 @@ pub async fn delete_repository(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `GET .../repositories/{image}/artifacts`.
+/// `GET .../repositories/{image}/artifacts`, most recently pushed first.
 ///
 /// # Errors
 ///
@@ -199,7 +207,14 @@ pub async fn list_artifacts(
     Path((pid, rid, image)): Path<(String, String, String)>,
     Query(page): Query<Page>,
 ) -> Res<Paged<Artifact>> {
-    with_provider!(s, pid, |p| p.list_artifacts(&rid, &image, &page)).map(Json)
+    let (rid, image) = (&rid, &image);
+    with_provider!(s, pid, |p| newest::list(
+        &page,
+        |pg: Page| async move { p.list_artifacts(rid, image, &pg).await },
+        |a: &Artifact| newest::millis(a.pushed_at.as_deref()),
+        newest::merge_artifacts,
+    ))
+    .map(Json)
 }
 
 /// `DELETE .../repositories/{image}/artifacts/{digest}`. Removes every tag

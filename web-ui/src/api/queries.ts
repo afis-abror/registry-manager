@@ -140,8 +140,31 @@ export function useRegistries(pid: string, cursor: string | null, enabled = true
   });
 }
 
+/**
+ * The first item matching `id` in any cached page under `prefix`. Lets a
+ * detail page show what the list already knows while its own fetch runs.
+ */
+function fromCachedLists<T extends { id: string }>(
+  qc: ReturnType<typeof useQueryClient>,
+  prefix: readonly unknown[],
+  id: string,
+  isItem: (item: object) => boolean,
+): T | undefined {
+  for (const [, data] of qc.getQueriesData<Paged<T>>({ queryKey: prefix })) {
+    const items = Array.isArray(data?.items) ? data.items : [];
+    const hit = items.find((i) => isItem(i) && i.id === id);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 export function useRegistry(pid: string, rid: string) {
-  return useQuery({ queryKey: keys.registry(pid, rid), queryFn: () => get<Registry>(reg(pid, rid)) });
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: keys.registry(pid, rid),
+    queryFn: () => get<Registry>(reg(pid, rid)),
+    placeholderData: () => fromCachedLists<Registry>(qc, keys.registries(pid), rid, (i) => "urn" in i),
+  });
 }
 
 export function useRegionsAndPlans(pid: string, enabled: boolean) {
@@ -185,9 +208,12 @@ export function useRepositories(pid: string, rid: string, cursor: string | null)
 }
 
 export function useRepository(pid: string, rid: string, image: string) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: [...keys.registry(pid, rid), "repository", image],
     queryFn: () => get<Repository>(`${reg(pid, rid)}/repositories/${seg(image)}`),
+    placeholderData: () =>
+      fromCachedLists<Repository>(qc, [...keys.registry(pid, rid), "repositories"], image, (i) => "pull_count" in i),
   });
 }
 

@@ -1,6 +1,6 @@
 //! JSON shapes of the Hub API, and their conversion to provider-neutral types.
 
-use registry::{Artifact, Repository, Tag};
+use registry::{Artifact, Platform, Repository, Tag};
 use serde::Deserialize;
 
 /// `POST /v2/auth/token` response.
@@ -34,7 +34,15 @@ pub(crate) struct WireRepository {
     pub last_updated: Option<String>,
     #[serde(default)]
     pub date_registered: Option<String>,
+    /// `6` with `status_description: "archived"` for an archived repository.
+    #[serde(default)]
+    pub status: Option<i64>,
+    #[serde(default)]
+    pub status_description: Option<String>,
 }
+
+/// Docker Hub's status code for an archived repository.
+const STATUS_ARCHIVED: i64 = 6;
 
 impl WireRepository {
     pub(crate) fn into_repository(self, namespace: &str) -> Repository {
@@ -50,8 +58,12 @@ impl WireRepository {
             description: self.description.unwrap_or_default(),
             created_at: self.date_registered,
             updated_at: self.last_updated,
-            pull_count: self.pull_count.unwrap_or(0),
+            pull_count: Some(self.pull_count.unwrap_or(0)),
             artifact_count: None,
+            archived: self.status == Some(STATUS_ARCHIVED)
+                || self
+                    .status_description
+                    .is_some_and(|s| s.eq_ignore_ascii_case("archived")),
         }
     }
 }
@@ -78,10 +90,37 @@ pub(crate) struct WireTag {
 }
 
 /// One platform image of a tag.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(crate) struct WireImage {
     #[serde(default)]
     pub digest: Option<String>,
+    #[serde(default)]
+    pub os: Option<String>,
+    #[serde(default)]
+    pub architecture: Option<String>,
+    #[serde(default)]
+    pub variant: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+impl WireImage {
+    /// `None` for buildx attestations (provenance, SBOM), which Docker Hub
+    /// lists as `unknown/unknown`.
+    fn platform(&self) -> Option<Platform> {
+        let known = |s: &Option<String>| {
+            s.as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty() && *v != "unknown")
+                .map(str::to_owned)
+        };
+        Some(Platform {
+            os: known(&self.os)?,
+            architecture: known(&self.architecture)?,
+            variant: known(&self.variant),
+            size_bytes: self.size,
+        })
+    }
 }
 
 impl WireTag {
@@ -112,6 +151,10 @@ pub(crate) fn group_tags(tags: Vec<WireTag>) -> Vec<Artifact> {
             a.pushed_at = latest(a.pushed_at.take(), pushed);
             a.pulled_at = latest(a.pulled_at.take(), t.tag_last_pulled);
         } else {
+            let platforms = t
+                .images
+                .as_deref()
+                .map(|imgs| imgs.iter().filter_map(WireImage::platform).collect());
             out.push(Artifact {
                 digest,
                 kind: Some("IMAGE".into()),
@@ -120,6 +163,7 @@ pub(crate) fn group_tags(tags: Vec<WireTag>) -> Vec<Artifact> {
                 tags: vec![tag],
                 pushed_at: pushed,
                 pulled_at: t.tag_last_pulled,
+                platforms,
             });
         }
     }
@@ -180,7 +224,40 @@ mod tests {
         let mut t = tag("x", None, "2026-01-01T00:00:00Z");
         t.images = Some(vec![WireImage {
             digest: Some("sha256:img".into()),
+            ..WireImage::default()
         }]);
         assert_eq!(group_tags(vec![t])[0].digest, "sha256:img");
+    }
+
+    #[test]
+    fn platforms_skip_attestations() {
+        let image = |os: &str, arch: &str, variant: Option<&str>| WireImage {
+            os: Some(os.into()),
+            architecture: Some(arch.into()),
+            variant: variant.map(Into::into),
+            size: Some(5),
+            ..WireImage::default()
+        };
+        let mut t = tag("v1", Some("sha256:idx"), "2026-01-01T00:00:00Z");
+        t.images = Some(vec![
+            image("linux", "amd64", None),
+            image("linux", "arm64", Some("v8")),
+            image("unknown", "unknown", None),
+        ]);
+        let a = group_tags(vec![
+            t,
+            tag("bare", Some("sha256:x"), "2026-01-01T00:00:00Z"),
+        ]);
+        let p = a[0].platforms.as_ref().unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            (
+                p[1].os.as_str(),
+                p[1].architecture.as_str(),
+                p[1].variant.as_deref()
+            ),
+            ("linux", "arm64", Some("v8"))
+        );
+        assert_eq!(a[1].platforms, None, "no images listed");
     }
 }

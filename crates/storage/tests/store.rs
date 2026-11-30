@@ -149,6 +149,7 @@ async fn docker_hub_providers_keep_their_account_and_namespaces() {
             &ProviderProfile {
                 account: Some(" me ".into()),
                 namespaces: vec!["MyOrg".into(), "myorg".into()],
+                endpoint: None,
             },
             &ProviderAuth::ApiKey {
                 api_key: "dckr_pat_x".into(),
@@ -169,11 +170,39 @@ async fn docker_hub_providers_keep_their_account_and_namespaces() {
             Some(&ProviderProfile {
                 account: Some("me".into()),
                 namespaces: vec![],
+                endpoint: None,
             }),
             None,
         )
         .await
         .unwrap();
     assert!(renamed.namespaces.is_empty());
+    store.delete_provider(&p.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn anonymous_registries_are_connected_without_a_secret() {
+    let Some(store) = store().await else {
+        return;
+    };
+    let p = store
+        .create_provider(
+            "zot",
+            ProviderKind::Zot,
+            &ProviderProfile {
+                account: None,
+                namespaces: vec![],
+                endpoint: Some("http://zot.local:5000/".into()),
+            },
+            &ProviderAuth::Anonymous,
+        )
+        .await
+        .unwrap();
+    assert_eq!(p.auth_method, AuthMethod::Anonymous);
+    assert!(p.connected);
+    assert_eq!(p.endpoint.as_deref(), Some("http://zot.local:5000"));
+    let creds = store.credentials(&p.id).await.unwrap();
+    assert_eq!(creds.bearer, None);
+    assert_eq!(creds.endpoint.as_deref(), Some("http://zot.local:5000"));
     store.delete_provider(&p.id).await.unwrap();
 }

@@ -1,7 +1,7 @@
 {
   "name": "registry-manager-web",
   "private": true,
-  "version": "0.1.9003",
+  "version": "0.1.9004",
   "type": "module",
   "scripts": {
     "dev": "vite",

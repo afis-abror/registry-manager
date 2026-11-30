@@ -72,3 +72,34 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+/*
+ * Loading hand-off. A placeholder waits 150 ms before it fades in, so a
+ * fast response never flashes one; content fades in where it replaces one.
+ * Both keep their layout space while transparent, so nothing shifts.
+ */
+@keyframes rm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@layer utilities {
+  .skeleton-enter {
+    animation: rm-fade-in 200ms ease-out 150ms both;
+  }
+
+  .content-enter {
+    animation: rm-fade-in 180ms ease-out both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton-enter,
+    .content-enter {
+      animation: none;
+    }
+  }
+}

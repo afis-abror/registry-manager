@@ -61,7 +61,10 @@ async fn one_token_serves_several_calls() {
             "previous": "x",
             "results": [{
                 "name": "app", "namespace": "me", "description": "web", "is_private": true,
-                "pull_count": 7, "last_updated": "2026-11-01T00:00:00Z", "date_registered": "2026-01-01T00:00:00Z"
+                "pull_count": 7, "last_updated": "2026-11-01T00:00:00Z", "date_registered": "2026-01-01T00:00:00Z",
+                "status": 1, "status_description": "active"
+            }, {
+                "name": "old", "namespace": "me", "status": 6, "status_description": "archived"
             }]
         })))
         .expect(2)
@@ -78,6 +81,8 @@ async fn one_token_serves_several_calls() {
     let r = &repos.items[0];
     assert_eq!((r.id.as_str(), r.name.as_str()), ("app", "me/app"));
     assert_eq!(r.artifact_count, None);
+    assert!(!r.archived);
+    assert!(repos.items[1].archived, "status 6 is archived");
     assert_eq!(repos.total, Some(25));
     assert_eq!(repos.next_cursor.as_deref(), Some("3"));
     assert_eq!(repos.prev_cursor.as_deref(), Some("1"));
@@ -115,7 +120,12 @@ async fn tags_group_into_artifacts_by_digest() {
             "count": 3, "next": null, "previous": null,
             "results": [
                 {"name": "latest", "digest": "sha256:aaa", "full_size": 100, "tag_last_pushed": "2026-11-02T00:00:00Z", "tag_last_pulled": null,
-                 "images": [{"architecture": "amd64", "digest": "sha256:img1", "size": 100}]},
+                 "media_type": "application/vnd.oci.image.index.v1+json",
+                 "images": [
+                    {"architecture": "amd64", "os": "linux", "variant": null, "digest": "sha256:img1", "size": 100},
+                    {"architecture": "arm64", "os": "linux", "variant": "v8", "digest": "sha256:img2", "size": 95},
+                    {"architecture": "unknown", "os": "unknown", "variant": null, "digest": "sha256:att1", "size": 1218}
+                 ]},
                 {"name": "v2", "digest": "sha256:aaa", "full_size": 100, "tag_last_pushed": "2026-11-01T00:00:00Z", "tag_last_pulled": "2026-11-03T00:00:00Z"},
                 {"name": "v1", "full_size": 90, "tag_last_pushed": "2026-10-01T00:00:00Z",
                  "images": [{"architecture": "amd64", "digest": "sha256:bbb", "size": 90}]}
@@ -138,6 +148,18 @@ async fn tags_group_into_artifacts_by_digest() {
     assert_eq!(
         arts.items[1].digest, "sha256:bbb",
         "falls back to the image digest"
+    );
+    let platforms: Vec<_> = arts.items[0]
+        .platforms
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|p| (p.os.as_str(), p.architecture.as_str(), p.variant.as_deref()))
+        .collect();
+    assert_eq!(
+        platforms,
+        [("linux", "amd64", None), ("linux", "arm64", Some("v8"))],
+        "the buildx attestation is not a platform"
     );
     assert_eq!(arts.next_cursor, None);
 }

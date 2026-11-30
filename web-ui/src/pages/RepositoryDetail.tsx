@@ -1,4 +1,4 @@
-import { Copy, Pencil, Search, Terminal, Trash2 } from "lucide-react";
+import { Archive, Copy, Pencil, Search, Terminal, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -12,7 +12,8 @@ import {
   useRepository,
   useUpdateDescription,
 } from "../api/queries";
-import type { Artifact } from "../api/types";
+import type { Artifact, Tag } from "../api/types";
+import { cn } from "../lib/utils";
 import { ActionItem, ActionSeparator, ActionsMenu } from "../components/ActionsMenu";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CopyButton } from "../components/CopyButton";
@@ -28,8 +29,72 @@ import { Input, Textarea } from "../components/ui/input";
 import { Table, Td, Th, Tr } from "../components/ui/table";
 import { copyToClipboard } from "../lib/actions";
 import { filterArtifacts } from "../lib/artifacts";
-import { formatBytes, formatTime, imageRef, isDigest, pullRef, shortDigest } from "../lib/format";
+import { formatBytes, formatTime, imageRef, isDigest, platformLabel, pullRef, shortDigest } from "../lib/format";
 import { useCan } from "../hooks/useCan";
+
+/** Platforms shown before the rest fold into "+N". */
+const PLATFORMS_SHOWN = 4;
+/** Tags shown before the rest fold into "+N". */
+const TAGS_SHOWN = 3;
+/** Tags this short keep their full width; longer ones give up space first. */
+const SHORT_TAG = 16;
+
+/**
+ * An artifact's tags on a single line. Long names end in "...", but the full
+ * name stays in the DOM, so selecting and copying a tag gets all of it.
+ */
+function TagLine({ tags }: { tags: Tag[] }) {
+  if (tags.length === 0) return <Badge tone="outline">untagged</Badge>;
+  const shown = tags.slice(0, TAGS_SHOWN);
+  const rest = tags.slice(TAGS_SHOWN);
+  return (
+    <div className="flex min-w-0 max-w-[13rem] flex-nowrap items-center gap-1 overflow-hidden sm:max-w-[18rem] lg:max-w-[13rem] 2xl:max-w-[22rem]">
+      {shown.map((t) => (
+        <Badge
+          key={t.name}
+          tone={t.immutable ? "warning" : "neutral"}
+          className={cn("min-w-0", t.name.length <= SHORT_TAG && "shrink-0")}
+          title={t.immutable ? `${t.name} (immutable)` : t.name}
+        >
+          <span className="truncate">{t.name}</span>
+        </Badge>
+      ))}
+      {rest.length ? (
+        <Badge tone="outline" className="shrink-0" title={rest.map((t) => t.name).join("\n")}>
+          +{rest.length}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The OS and CPU of each image in an artifact. Shown only when the provider
+ * lists them: an image index alone says nothing, since buildx wraps even a
+ * single-platform image in one to attach its provenance.
+ */
+function Platforms({ artifact }: { artifact: Artifact }) {
+  const list = artifact.platforms ?? [];
+  if (!list.length) return null;
+  // Base images list up to ten platforms; the rest fold into "+N", which
+  // names them on hover. The filter still matches every one.
+  const shown = list.slice(0, PLATFORMS_SHOWN);
+  const rest = list.slice(PLATFORMS_SHOWN);
+  return (
+    <div className="flex flex-wrap gap-1">
+      {shown.map((p) => (
+        <Badge key={platformLabel(p)} tone="outline" className="font-mono" title={p.size_bytes != null ? formatBytes(p.size_bytes) : undefined}>
+          {platformLabel(p)}
+        </Badge>
+      ))}
+      {rest.length ? (
+        <Badge tone="outline" title={rest.map(platformLabel).join("\n")}>
+          +{rest.length}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
 
 function Description({ pid, rid, image, value }: { pid: string; rid: string; image: string; value: string }) {
   const can = useCan(pid, rid);
@@ -102,9 +167,13 @@ export default function RepositoryDetail() {
   const name = repo.data?.name ?? "";
   const fullImage = repo.data && registry.data ? imageRef(registry.data.urn, repo.data.name) : "";
   const shown = artifacts.data ? filterArtifacts(artifacts.data.items, query) : [];
+  // Providers that do not list platforms (Vultr) get no empty column.
+  const showPlatforms = shown.some((a) => a.platforms?.length);
   const kindLabel = provider.data?.kind_label ?? "the provider";
   const canDelete = provider.data?.capabilities.delete_images ?? false;
   const noDelete = `${provider.data?.kind_label ?? "This provider"} cannot delete images through its API`;
+  const canDeleteRepo = provider.data?.capabilities.delete_repositories ?? false;
+  const noDeleteRepo = `${provider.data?.kind_label ?? "This provider"} cannot delete whole repositories through its API; delete their images instead`;
 
   return (
     <>
@@ -137,8 +206,8 @@ export default function RepositoryDetail() {
                 icon={<Trash2 />}
                 allowed={can.delete}
                 destructive
-                disabled={!canDelete}
-                reason={noDelete}
+                disabled={!canDeleteRepo}
+                reason={noDeleteRepo}
                 onSelect={() => setDeletingRepo(true)}
               >
                 Delete repository
@@ -151,12 +220,22 @@ export default function RepositoryDetail() {
         <div className="mb-6 grid gap-3">
           {provider.data?.capabilities.repository_description ? (
             <Description key={repo.data.description} pid={pid} rid={rid} image={id} value={repo.data.description} />
+          ) : repo.data.description ? (
+            <p className="text-sm text-muted-foreground">{repo.data.description}</p>
+          ) : null}
+          {repo.data.archived ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Archive className="size-4 shrink-0" aria-hidden="true" />
+              Archived on {provider.data?.kind_label ?? "the provider"}. Images can be pulled; nothing new can be pushed.
+            </p>
           ) : null}
           <p className="text-sm text-muted-foreground tnum">
             {[
-              repo.data.artifact_count != null ? `${repo.data.artifact_count} artifacts` : null,
-              `${repo.data.pull_count} pulls`,
-              `updated ${formatTime(repo.data.updated_at)}`,
+              repo.data.artifact_count != null
+                ? `${repo.data.artifact_count} ${repo.data.artifact_count === 1 ? "artifact" : "artifacts"}`
+                : null,
+              repo.data.pull_count != null ? `${repo.data.pull_count} pulls` : null,
+              repo.data.updated_at ? `updated ${formatTime(repo.data.updated_at)}` : null,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -167,7 +246,7 @@ export default function RepositoryDetail() {
       <div className="mb-3 flex items-center gap-2">
         <div className="relative w-full max-w-xs">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by tag or digest" className="pl-9" aria-label="Filter artifacts" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by tag, digest, or platform" className="pl-9" aria-label="Filter artifacts" />
         </div>
       </div>
 
@@ -181,10 +260,11 @@ export default function RepositoryDetail() {
             <thead>
               <tr>
                 <Th>Tags</Th>
+                {showPlatforms ? <Th className="hidden md:table-cell">Platforms</Th> : null}
                 <Th className="hidden sm:table-cell">Digest</Th>
                 <Th className="text-right">Size</Th>
-                <Th className="hidden lg:table-cell">Pushed</Th>
-                <Th className="hidden lg:table-cell">Last pull</Th>
+                <Th className="hidden xl:table-cell">Pushed</Th>
+                <Th className="hidden xl:table-cell">Last pull</Th>
                 <Th className="w-0">
                   <span className="sr-only">Actions</span>
                 </Th>
@@ -194,24 +274,27 @@ export default function RepositoryDetail() {
               {shown.map((a) => (
                 <Tr key={a.digest}>
                   <Td>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {a.tags.length === 0 ? <Badge tone="outline">untagged</Badge> : null}
-                      {a.tags.map((t) => (
-                        <Badge key={t.name} tone={t.immutable ? "warning" : "neutral"} title={t.immutable ? "Immutable tag" : undefined}>
-                          {t.name}
-                        </Badge>
-                      ))}
-                    </div>
+                    <TagLine tags={a.tags} />
                     <code className="mt-1 block font-mono text-xs text-muted-foreground sm:hidden">{shortDigest(a.digest)}</code>
+                    {a.platforms?.length ? (
+                      <div className="mt-1.5 md:hidden">
+                        <Platforms artifact={a} />
+                      </div>
+                    ) : null}
                   </Td>
+                  {showPlatforms ? (
+                    <Td className="hidden md:table-cell">
+                      <Platforms artifact={a} />
+                    </Td>
+                  ) : null}
                   <Td className="hidden sm:table-cell">
                     <code className="font-mono text-xs" title={a.digest}>
                       {shortDigest(a.digest)}
                     </code>
                   </Td>
                   <Td className="whitespace-nowrap text-right tnum">{formatBytes(a.size_bytes)}</Td>
-                  <Td className="hidden whitespace-nowrap text-muted-foreground lg:table-cell">{formatTime(a.pushed_at)}</Td>
-                  <Td className="hidden whitespace-nowrap text-muted-foreground lg:table-cell">{a.pulled_at ? formatTime(a.pulled_at) : "Never"}</Td>
+                  <Td className="hidden whitespace-nowrap text-muted-foreground xl:table-cell">{formatTime(a.pushed_at)}</Td>
+                  <Td className="hidden whitespace-nowrap text-muted-foreground xl:table-cell">{a.pulled_at ? formatTime(a.pulled_at) : "Never"}</Td>
                   <Td className="py-1">
                     <ActionsMenu label={`Actions for ${shortDigest(a.digest)}`}>
                       {a.tags.map((t) => (
@@ -221,7 +304,9 @@ export default function RepositoryDetail() {
                           disabled={!fullImage}
                           onSelect={() => copyToClipboard(`docker pull ${pullRef(fullImage, t.name)}`, "Pull command")}
                         >
-                          Copy pull <code className="font-mono text-xs">:{t.name}</code>
+                          <span className="flex min-w-0 items-center gap-1">
+                            Copy pull <code className="max-w-[12rem] truncate font-mono text-xs">:{t.name}</code>
+                          </span>
                         </ActionItem>
                       ))}
                       <ActionItem

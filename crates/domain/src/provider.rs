@@ -13,11 +13,17 @@ pub enum ProviderKind {
     Vultr,
     /// Docker Hub.
     DockerHub,
+    /// Any registry speaking the OCI Distribution API (CNCF Distribution,
+    /// `registry:2`, Harbor, GitLab, ...), browsed through `/v2/`.
+    Oci,
+    /// zot: an OCI registry whose search extension lists repositories and
+    /// images with times, sizes, and platforms in one query.
+    Zot,
 }
 
 impl ProviderKind {
     /// Every kind this build supports, in the order the UI lists them.
-    pub const ALL: &'static [Self] = &[Self::Vultr, Self::DockerHub];
+    pub const ALL: &'static [Self] = &[Self::Vultr, Self::DockerHub, Self::Zot, Self::Oci];
 
     /// Product name, for lists and cards.
     #[must_use]
@@ -25,6 +31,8 @@ impl ProviderKind {
         match self {
             Self::Vultr => "Vultr Container Registry",
             Self::DockerHub => "Docker Hub",
+            Self::Oci => "OCI registry",
+            Self::Zot => "zot",
         }
     }
 
@@ -34,6 +42,8 @@ impl ProviderKind {
         match self {
             Self::Vultr => "Vultr",
             Self::DockerHub => "Docker Hub",
+            Self::Oci => "Registry",
+            Self::Zot => "zot",
         }
     }
 
@@ -43,6 +53,19 @@ impl ProviderKind {
         match self {
             Self::Vultr => &[AuthMethod::ApiKey, AuthMethod::Oauth2],
             Self::DockerHub => &[AuthMethod::ApiKey],
+            Self::Oci | Self::Zot => &[AuthMethod::ApiKey, AuthMethod::Anonymous],
+        }
+    }
+
+    /// What the UI calls `method` for this kind.
+    #[must_use]
+    pub fn method_label(self, method: AuthMethod) -> &'static str {
+        match (self, method) {
+            (Self::Oci | Self::Zot, AuthMethod::ApiKey) => "Username + password",
+            (Self::DockerHub, AuthMethod::ApiKey) => "Access token",
+            (_, AuthMethod::ApiKey) => "API key",
+            (_, AuthMethod::Oauth2) => "OAuth2",
+            (_, AuthMethod::Anonymous) => "Anonymous",
         }
     }
 
@@ -52,6 +75,7 @@ impl ProviderKind {
         match self {
             Self::Vultr => "API key",
             Self::DockerHub => "Personal access token",
+            Self::Oci | Self::Zot => "Password or token",
         }
     }
 
@@ -62,6 +86,7 @@ impl ProviderKind {
         match self {
             Self::Vultr => None,
             Self::DockerHub => Some("Docker ID"),
+            Self::Oci | Self::Zot => Some("Username"),
         }
     }
 
@@ -72,12 +97,21 @@ impl ProviderKind {
         matches!(self, Self::DockerHub)
     }
 
+    /// Whether the user gives the registry's URL, because the service is not
+    /// at one fixed address.
+    #[must_use]
+    pub fn takes_endpoint(self) -> bool {
+        matches!(self, Self::Oci | Self::Zot)
+    }
+
     /// The value stored in `providers.kind`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Vultr => "vultr",
             Self::DockerHub => "docker_hub",
+            Self::Oci => "oci",
+            Self::Zot => "zot",
         }
     }
 }
@@ -89,6 +123,8 @@ impl std::str::FromStr for ProviderKind {
         match s {
             "vultr" => Ok(Self::Vultr),
             "docker_hub" => Ok(Self::DockerHub),
+            "oci" => Ok(Self::Oci),
+            "zot" => Ok(Self::Zot),
             other => Err(Error::Validation(format!(
                 "unknown provider kind `{other}`"
             ))),
@@ -104,6 +140,8 @@ pub enum AuthMethod {
     ApiKey,
     /// An OAuth2 access token obtained through the authorization code flow.
     Oauth2,
+    /// No credentials: a registry that allows anonymous reads.
+    Anonymous,
 }
 
 impl AuthMethod {
@@ -113,6 +151,7 @@ impl AuthMethod {
         match self {
             Self::ApiKey => "api_key",
             Self::Oauth2 => "oauth2",
+            Self::Anonymous => "anonymous",
         }
     }
 }
@@ -124,6 +163,7 @@ impl std::str::FromStr for AuthMethod {
         match s {
             "api_key" => Ok(Self::ApiKey),
             "oauth2" => Ok(Self::Oauth2),
+            "anonymous" => Ok(Self::Anonymous),
             other => Err(Error::Validation(format!("unknown auth method `{other}`"))),
         }
     }
@@ -146,6 +186,8 @@ pub struct Provider {
     pub account: Option<String>,
     /// Extra namespaces (organizations) to browse besides the account's own.
     pub namespaces: Vec<String>,
+    /// Registry URL, for kinds that take one (`https://registry.example.com`).
+    pub endpoint: Option<String>,
     /// Whether an API key or access token is stored.
     pub connected: bool,
     /// Last four characters of the API key, for `api_key` providers.
@@ -168,10 +210,15 @@ mod tests {
             "vultr".parse::<ProviderKind>().ok(),
             Some(ProviderKind::Vultr)
         );
-        for m in [AuthMethod::ApiKey, AuthMethod::Oauth2] {
+        for m in [
+            AuthMethod::ApiKey,
+            AuthMethod::Oauth2,
+            AuthMethod::Anonymous,
+        ] {
             assert_eq!(m.as_str().parse::<AuthMethod>().ok(), Some(m));
         }
         assert!("ghcr".parse::<ProviderKind>().is_err());
+        assert_eq!("zot".parse::<ProviderKind>().ok(), Some(ProviderKind::Zot));
     }
 
     #[test]

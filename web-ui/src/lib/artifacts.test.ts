@@ -20,4 +20,10 @@ describe("filterArtifacts", () => {
     expect(filterArtifacts(items, "bbb").map((a) => a.digest)).toEqual(["sha256:bbb"]);
     expect(filterArtifacts(items, "  ")).toHaveLength(3);
   });
+
+  it("matches platforms", () => {
+    const multi = { ...artifact("sha256:ddd", ["v3"]), platforms: [{ os: "linux", architecture: "arm64", variant: "v8", size_bytes: 1 }] };
+    expect(filterArtifacts([...items, multi], "arm64").map((a) => a.digest)).toEqual(["sha256:ddd"]);
+    expect(filterArtifacts([...items, multi], "linux/arm64/v8")).toHaveLength(1);
+  });
 });

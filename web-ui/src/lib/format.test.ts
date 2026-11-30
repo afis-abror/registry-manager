@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeTemplate, formatBytes, imageRef, pullRef, shortDigest } from "./format";
+import { describeTemplate, formatBytes, imageRef, platformLabel, pullRef, shortDigest } from "./format";
 
 describe("formatBytes", () => {
   it("uses binary units", () => {
@@ -36,5 +36,12 @@ describe("imageRef", () => {
   });
   it("prepends the whole URN when the name has no registry prefix", () => {
     expect(imageRef("sgp.vultrcr.com/ngsid", "app")).toBe("sgp.vultrcr.com/ngsid/app");
+  });
+});
+
+describe("platforms", () => {
+  it("spells a platform like docker --platform", () => {
+    expect(platformLabel({ os: "linux", architecture: "arm64", variant: "v8", size_bytes: null })).toBe("linux/arm64/v8");
+    expect(platformLabel({ os: "linux", architecture: "amd64", variant: null, size_bytes: null })).toBe("linux/amd64");
   });
 });

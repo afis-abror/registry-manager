@@ -17,6 +17,7 @@ pub const DEFAULT_API_BASE: &str = "https://hub.docker.com";
 /// What Docker Hub supports here: browsing only.
 pub const CAPABILITIES: registry::Capabilities = registry::Capabilities {
     delete_images: false,
+    delete_repositories: false,
     manage_registries: false,
     repository_description: false,
     robots: false,

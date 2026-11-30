@@ -4,8 +4,9 @@ A web UI for managing container images across registry providers. You add a
 provider (an account at a registry service), then browse its registries,
 repositories, and tags, and delete what you no longer need.
 
-Supported providers: **Vultr Container Registry** and **Docker Hub**
-(read-only, see below).
+Supported providers: **Vultr Container Registry**, **Docker Hub**
+(read-only), **zot**, and any **OCI registry** (CNCF Distribution /
+`registry:2`, Harbor, GitLab, ...), see below.
 
 A Vultr provider authenticates
 with either a Vultr **API key** or **OAuth2** (authorization code with PKCE)
@@ -34,6 +35,27 @@ What works with Docker Hub today, using only the documented
 - no deletes: the Hub API has no documented delete for tags or repositories,
   so the Delete actions stay disabled
 
+What works with a self-hosted registry (kinds `zot` and `oci`):
+
+- a provider is the registry's address plus a username and password (or
+  token), or anonymous access; the server answers the registry's
+  `WWW-Authenticate` challenge with HTTP Basic or a bearer token from the
+  challenge's realm, and checks the login before saving
+- the whole server is one registry (id `default`), so the sidebar opens it
+  directly
+- **zot**: repositories and images come from zot's search extension
+  (`POST /v2/_zot/ext/search`) in one query, with push and last-pull times,
+  sizes, platforms (OS/arch/variant), and download counts; without the
+  extension it falls back to the OCI calls below
+- **OCI**: repositories from `GET /v2/_catalog`, tags from
+  `GET /v2/<name>/tags/list`, and per tag the manifest and config blob for
+  digest, size, platforms, and build time. Details are cached by digest; a
+  tag's digest is looked up again after a minute
+- delete an artifact by digest (`DELETE /v2/<name>/manifests/<digest>`) when
+  the registry allows it (`REGISTRY_STORAGE_DELETE_ENABLED=true` for
+  `registry:2`); the spec has no repository delete, so that action stays
+  disabled
+
 Two roles. An `admin` can do everything, including managing users and
 providers. A `user` sees only what an admin grants on the Users page: a whole
 provider or one registry, with any of
@@ -52,6 +74,7 @@ Write and Delete include Read. The server checks every route
 ```
 web-ui (React SPA) ──/api──▶ app (axum) ──▶ RegistryProvider ──▶ api.vultr.com
                                                                   ──▶ hub.docker.com
+                                                                  ──▶ <your registry>/v2/
                                   │
                                   └──▶ PostgreSQL (users, providers, OAuth states)
 ```
@@ -62,6 +85,7 @@ web-ui (React SPA) ──/api──▶ app (axum) ──▶ RegistryProvider ─
 | `crates/registry` | provider-neutral types and the `RegistryProvider` trait |
 | `crates/vultr` | Vultr client, `RegistryProvider` impl, OAuth2 + PKCE |
 | `crates/dockerhub` | Docker Hub client and read-only `RegistryProvider` impl |
+| `crates/oci` | OCI Distribution client (auth challenge, tokens, manifests) and zot search, one `RegistryProvider` impl |
 | `crates/storage` | SeaORM migrations and entities, AES-256-GCM for stored secrets |
 | `crates/api` | axum routes, JWT sessions, admin write guard |
 | `crates/app` | the `registry-manager` binary |
@@ -99,6 +123,18 @@ cd web-ui && npm ci && npm run dev   # http://localhost:5173, proxies /api to :7
 ```
 
 With the dev server, add `http://localhost:5173/oauth/callback` to `REGISTRY_VULTR__OAUTH_REDIRECT_URI`.
+
+**Local registries to try the zot and OCI providers** (optional):
+
+```sh
+scripts/dev-registries.sh    # starts zot and registry:2, copies a few public images in
+```
+
+Then add a `zot` provider at `http://zot:5000` (user `dev`, password
+`dev-pass`, or anonymous for read-only) and an `OCI registry` provider at
+`http://distribution:5000` (anonymous, deletes enabled). Both run only on
+your machine; the zot login (made by the script, not committed) is for that
+and nothing else.
 
 ## Connecting Vultr
 
@@ -202,11 +238,30 @@ These points are not yet:
   tag on that digest goes with it. The delete dialog lists those tags.
 - **OAuth2 login.** Built from Vultr's OAuth guides and mock-tested; not yet
   run end to end against a real application.
+- **Order.** Neither API sorts on request (Vultr lists repositories by name;
+  Docker Hub's `ordering=-last_updated` returned the oldest first), so the
+  server reads every page, sorts newest first (repositories by update,
+  artifacts by push), and pages the result itself. Past 1000 items it falls
+  back to the provider's pages, each sorted on its own.
+- **Platforms (OS/arch) on Vultr.** The artifact list from the Vultr API has
+  no per-platform entries (checked live: only digest, media type, size, and
+  tags). Every artifact there is an OCI image index, but that does not make
+  it multi-arch: buildx puts a single-platform image in an index to attach
+  its provenance. So the Platforms column shows only for Docker Hub, which
+  lists platforms per tag. Listing them for Vultr means reading the index
+  from `<region>.vultrcr.com` with registry credentials.
 - **Retention rule fields.** `rule_type` uses Harbor's template names
   (`latestPushedK`, `nDaysSinceLastPush`, ...) and the match actions use
   `matches`; Vultr may expect other values.
 - **Robot accounts.** The API has no create call, so robots are created in the
   Vultr portal and managed here.
+- **OCI registries: times.** The Distribution API records no push or pull
+  time, so a plain OCI registry shows the image's build time (`created` in its
+  config) as Pushed, and no pull count. zot reports real push and pull times.
+- **OCI registries: request count.** A tag the server has not seen costs one
+  manifest request, plus one per platform and one config blob the first time
+  its digest appears. Repositories with thousands of tags are slow to open
+  the first time.
 - **Docker Hub tag digests.** The published schema has a digest only per
   platform image; tags are grouped by the top-level `digest` the API returns
   and fall back to the first image's digest. Not yet checked against a live
@@ -238,3 +293,10 @@ Rules for AI agents working on this repo are in [`AGENTS.md`](AGENTS.md).
 | Provider kinds listed by the server; add provider dialog picks one | Done |
 | Docker Hub provider (read-only) | Done |
 | Check Docker Hub against a live account | To do |
+| Platforms (OS/arch) per artifact on Docker Hub | Done |
+| Repositories and artifacts newest first, paged by the server | Done |
+| Archived Docker Hub repositories marked | Done |
+| Vultr platform list from the registry manifest | To do |
+| OCI registry provider (Distribution API, Basic and bearer auth, anonymous) | Done |
+| zot provider (search extension, falls back to the OCI calls) | Done |
+| Local zot and `registry:2` for development (`--profile dev`) | Done |

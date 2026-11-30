@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { apiErrorMessage } from "../api/client";
 import { useDeleteProvider, useProviders, useStartOAuth, useTestProvider } from "../api/queries";
-import type { Provider } from "../api/types";
+import type { AuthMethod, Provider } from "../api/types";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PageHeader } from "../components/PageHeader";
 import { Empty, ErrorState } from "../components/States";
@@ -16,6 +16,8 @@ import { useIsAdmin } from "../store/auth";
 import { ProviderDialog } from "./ProviderDialog";
 import { redirectTo } from "../lib/redirect";
 import { ActionItem, ActionSeparator, ActionsMenu } from "../components/ActionsMenu";
+
+const AUTH_LABEL: Record<AuthMethod, string> = { api_key: "API key", oauth2: "OAuth2", anonymous: "Anonymous" };
 
 function tokenExpiry(p: Provider): string | null {
   if (p.auth_method !== "oauth2" || !p.token_expires_at) return null;
@@ -80,7 +82,15 @@ function ProviderCard({ provider }: { provider: Provider }) {
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Auth</dt>
-        <dd>{provider.auth_method === "api_key" ? "API key" : "OAuth2"}</dd>
+        <dd>{provider.auth_label ?? AUTH_LABEL[provider.auth_method]}</dd>
+        {provider.endpoint ? (
+          <>
+            <dt className="text-muted-foreground">Endpoint</dt>
+            <dd className="truncate font-mono text-xs leading-5" title={provider.endpoint}>
+              {provider.endpoint}
+            </dd>
+          </>
+        ) : null}
         {provider.account ? (
           <>
             <dt className="text-muted-foreground">Account</dt>

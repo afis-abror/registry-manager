@@ -34,6 +34,19 @@ function oauthConfig(enabled: boolean, redirect_uri: string | null = "http://10.
             takes_namespaces: true,
             auth_methods: [{ method: "api_key", available: true }],
           },
+          {
+            kind: "zot",
+            label: "zot",
+            short_name: "zot",
+            secret_label: "Password or token",
+            account_label: "Username",
+            takes_namespaces: false,
+            takes_endpoint: true,
+            auth_methods: [
+              { method: "api_key", label: "Username + password", available: true },
+              { method: "anonymous", label: "Anonymous", available: true },
+            ],
+          },
         ],
       };
     if (url === "/api/oauth/config")
@@ -68,6 +81,29 @@ describe("ProviderDialog", () => {
     await userEvent.click(await screen.findByRole("radio", { name: "OAuth2" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("open this app from a.example or b.example");
     expect(screen.getByRole("button", { name: "Continue to Vultr" })).toBeDisabled();
+  });
+
+  it("adds an anonymous zot registry with only its endpoint", async () => {
+    oauthConfig(true);
+    const post = vi.spyOn(api, "post").mockResolvedValue({ data: { id: "p9", auth_method: "anonymous", connected: true } });
+    renderRoute(<ProviderDialog open onOpenChange={() => {}} />);
+    await userEvent.click(await screen.findByRole("combobox", { name: /Provider/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "zot" }));
+    expect(screen.getByLabelText("Username")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: "Anonymous" }));
+    expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Password or token")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Endpoint"), "http://zot.local:5000");
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/providers", {
+        name: "zot",
+        kind: "zot",
+        auth_method: "anonymous",
+        account: "",
+        endpoint: "http://zot.local:5000",
+      }),
+    );
   });
 
   it("disables OAuth2 when the server has no client", async () => {

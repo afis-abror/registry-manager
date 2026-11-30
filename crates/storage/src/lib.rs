@@ -51,6 +51,8 @@ pub enum ProviderAuth {
     /// OAuth2 with the server's configured client; tokens arrive later
     /// through the callback.
     Oauth2,
+    /// No credentials: the registry allows anonymous reads.
+    Anonymous,
 }
 
 impl std::fmt::Debug for ProviderAuth {
@@ -58,6 +60,7 @@ impl std::fmt::Debug for ProviderAuth {
         match self {
             Self::ApiKey { .. } => f.write_str("ApiKey(<redacted>)"),
             Self::Oauth2 => f.write_str("Oauth2"),
+            Self::Anonymous => f.write_str("Anonymous"),
         }
     }
 }
@@ -69,6 +72,46 @@ pub struct ProviderProfile {
     pub account: Option<String>,
     /// Extra namespaces to browse.
     pub namespaces: Vec<String>,
+    /// Registry URL, for self-hosted kinds.
+    pub endpoint: Option<String>,
+}
+
+/// `scheme://host[:port]` of a registry URL. The OCI API lives at `/v2/`
+/// under the root, so a path, query, or credentials in the URL are refused
+/// rather than silently dropped.
+///
+/// # Errors
+///
+/// Returns [`Error::Validation`] for anything but a plain http(s) origin.
+pub fn normalize_endpoint(raw: &str) -> Result<String> {
+    let raw = raw.trim().trim_end_matches('/');
+    let with_scheme = if raw.contains("://") {
+        raw.to_owned()
+    } else {
+        format!("https://{raw}")
+    };
+    let url = url::Url::parse(&with_scheme)
+        .map_err(|e| Error::Validation(format!("endpoint is not a URL: {e}")))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(Error::Validation("endpoint must be http or https".into()));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::Validation(
+            "put the username and password in their own fields, not in the endpoint".into(),
+        ));
+    }
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err(Error::Validation(
+            "endpoint is the registry's address only, such as https://registry.example.com".into(),
+        ));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| Error::Validation("endpoint has no host".into()))?;
+    Ok(match url.port() {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    })
 }
 
 impl ProviderProfile {
@@ -102,9 +145,16 @@ impl ProviderProfile {
                 namespaces.push(ns);
             }
         }
+        let endpoint = self
+            .endpoint
+            .as_deref()
+            .filter(|e| !e.trim().is_empty())
+            .map(normalize_endpoint)
+            .transpose()?;
         Ok(Self {
             account,
             namespaces,
+            endpoint,
         })
     }
 }
@@ -155,6 +205,8 @@ pub struct ProviderCredentials {
     pub account: Option<String>,
     /// Extra namespaces to browse.
     pub namespaces: Vec<String>,
+    /// Registry URL, for self-hosted kinds.
+    pub endpoint: Option<String>,
 }
 
 impl std::fmt::Debug for ProviderCredentials {
@@ -514,6 +566,7 @@ impl Store {
             kind: Set(kind.as_str().to_owned()),
             account: Set(profile.account),
             namespaces: Set(profile.namespaces.join(",")),
+            endpoint: Set(profile.endpoint),
             created_at: Set(now),
             updated_at: Set(now),
             ..Default::default()
@@ -547,6 +600,7 @@ impl Store {
             let p = p.normalized()?;
             row.account = Set(p.account);
             row.namespaces = Set(p.namespaces.join(","));
+            row.endpoint = Set(p.endpoint);
         }
         if let Some(a) = auth {
             self.apply_auth(&mut row, id, a)?;
@@ -578,6 +632,11 @@ impl Store {
             }
             ProviderAuth::Oauth2 => {
                 row.auth_method = Set(AuthMethod::Oauth2.as_str().to_owned());
+                row.api_key_enc = Set(None);
+                row.api_key_hint = Set(None);
+            }
+            ProviderAuth::Anonymous => {
+                row.auth_method = Set(AuthMethod::Anonymous.as_str().to_owned());
                 row.api_key_enc = Set(None);
                 row.api_key_hint = Set(None);
             }
@@ -618,6 +677,7 @@ impl Store {
         let bearer = match auth_method {
             AuthMethod::ApiKey => open(&row.api_key_enc, "providers.api_key")?,
             AuthMethod::Oauth2 => open(&row.access_token_enc, "providers.access_token")?,
+            AuthMethod::Anonymous => None,
         };
         Ok(ProviderCredentials {
             kind: row.kind.parse()?,
@@ -627,6 +687,7 @@ impl Store {
             token_expires_at: row.token_expires_at,
             account: row.account.clone(),
             namespaces: split_namespaces(&row.namespaces),
+            endpoint: row.endpoint.clone(),
         })
     }
 
@@ -756,6 +817,7 @@ fn provider_from(m: providers::Model) -> Result<Provider> {
     let connected = match auth_method {
         AuthMethod::ApiKey => m.api_key_enc.is_some(),
         AuthMethod::Oauth2 => m.access_token_enc.is_some(),
+        AuthMethod::Anonymous => true,
     };
     Ok(Provider {
         id: m.id,
@@ -764,6 +826,7 @@ fn provider_from(m: providers::Model) -> Result<Provider> {
         auth_method,
         account: m.account,
         namespaces: split_namespaces(&m.namespaces),
+        endpoint: m.endpoint,
         connected,
         secret_hint: m.api_key_hint,
         token_expires_at: m.token_expires_at,
@@ -778,6 +841,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn endpoints_are_bare_origins() {
+        assert_eq!(
+            normalize_endpoint(" https://Registry.Example.com/ ").unwrap(),
+            "https://registry.example.com"
+        );
+        assert_eq!(
+            normalize_endpoint("localhost:5000").unwrap(),
+            "https://localhost:5000"
+        );
+        assert_eq!(
+            normalize_endpoint("http://10.0.0.5:5000").unwrap(),
+            "http://10.0.0.5:5000"
+        );
+        for bad in [
+            "ftp://x",
+            "https://user:pw@x",
+            "https://x/v2/",
+            "https://x?a=1",
+            "",
+        ] {
+            assert!(normalize_endpoint(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn namespaces_are_lowercased_deduplicated_and_checked() {
         let p = ProviderProfile {
             account: Some("  me ".into()),
@@ -787,14 +875,17 @@ mod tests {
                 String::new(),
                 "team-2".into(),
             ],
+            endpoint: Some("https://Reg.Example/".into()),
         }
         .normalized()
         .unwrap();
         assert_eq!(p.account.as_deref(), Some("me"));
         assert_eq!(p.namespaces, vec!["myorg", "team-2"]);
+        assert_eq!(p.endpoint.as_deref(), Some("https://reg.example"));
         let bad = ProviderProfile {
             account: None,
             namespaces: vec!["a,b".into()],
+            endpoint: None,
         };
         assert!(bad.normalized().is_err());
         assert_eq!(split_namespaces(""), Vec::<String>::new());

@@ -23,6 +23,8 @@ pub struct Model {
     pub account: Option<String>,
     /// Extra namespaces to browse, comma-separated; empty for none.
     pub namespaces: String,
+    /// Registry URL for self-hosted kinds (`oci`, `zot`).
+    pub endpoint: Option<String>,
     /// Encrypted OAuth2 access token.
     pub access_token_enc: Option<String>,
     /// Encrypted OAuth2 refresh token.

@@ -30,12 +30,13 @@ One account at a registry service.
 |---|---|---|
 | `id` | `TEXT` PK | UUID |
 | `name` | `TEXT` NOT NULL | display name |
-| `kind` | `TEXT` NOT NULL | `vultr` or `docker_hub` (CHECK `providers_kind_check`) |
-| `auth_method` | `TEXT` NOT NULL | `api_key` or `oauth2` (CHECK) |
-| `api_key_enc` | `TEXT` | encrypted API key; AAD `providers.api_key:<id>`; set only for `api_key` |
+| `kind` | `TEXT` NOT NULL | `vultr`, `docker_hub`, `oci`, or `zot` (CHECK `providers_kind_check`) |
+| `auth_method` | `TEXT` NOT NULL | `api_key`, `oauth2`, or `anonymous` (CHECK `providers_auth_method_check`); `anonymous` stores no secret and counts as connected |
+| `api_key_enc` | `TEXT` | encrypted API key (for `oci`/`zot`, the password or token); AAD `providers.api_key:<id>`; set only for `api_key` |
 | `api_key_hint` | `TEXT` | last four characters of the API key, shown in the UI |
-| `account` | `TEXT` | account the API key belongs to (Docker Hub Docker ID); null for `vultr`; not secret |
+| `account` | `TEXT` | account the API key belongs to (Docker Hub Docker ID, OCI/zot username); null for `vultr` and `anonymous`; not secret |
 | `namespaces` | `TEXT` NOT NULL DEFAULT `''` | extra namespaces (Docker Hub organizations) to browse, comma-separated, lowercase |
+| `endpoint` | `TEXT` | registry origin for `oci` and `zot` (`https://host[:port]`, no path); null for the others |
 | `access_token_enc` | `TEXT` | encrypted OAuth2 access token; AAD `providers.access_token:<id>`; null until the login finishes |
 | `refresh_token_enc` | `TEXT` | encrypted OAuth2 refresh token; AAD `providers.refresh_token:<id>` |
 | `token_expires_at` | `BIGINT` | access token expiry in epoch **seconds** |
@@ -101,6 +102,7 @@ Index `ix_oauth_states_expires_at` on `expires_at`.
 | `m0003_docker_hub` | allows `kind = 'docker_hub'`; adds `providers.account` and `providers.namespaces` |
 | `m0004_user_grants` | renames role `viewer` to `user` (existing viewers get no grants); adds `grants` |
 | `m0005_oauth_state_redirect` | adds `oauth_states.redirect_uri` |
+| `m0006_oci_registries` | allows `kind` `oci` and `zot` and `auth_method` `anonymous`; adds `providers.endpoint` |
 
 ## Checking this document against a database
 

@@ -31,8 +31,11 @@ pub struct Paged<T> {
     reason = "a flat flag set the UI reads directly"
 )]
 pub struct Capabilities {
-    /// Delete repositories and artifacts.
+    /// Delete artifacts (manifests by digest).
     pub delete_images: bool,
+    /// Delete a whole repository. The OCI Distribution API has no such
+    /// operation, so registries reached through it can only delete images.
+    pub delete_repositories: bool,
     /// Create and delete whole registries.
     pub manage_registries: bool,
     /// Edit a repository description.
@@ -125,10 +128,13 @@ pub struct Repository {
     pub created_at: Option<String>,
     /// Last update.
     pub updated_at: Option<String>,
-    /// Total pulls.
-    pub pull_count: u64,
+    /// Total pulls, when the provider counts them (the OCI Distribution API
+    /// does not).
+    pub pull_count: Option<u64>,
     /// Number of artifacts (manifests), when the provider reports it.
     pub artifact_count: Option<u64>,
+    /// Archived: kept and pullable, but closed to pushes (Docker Hub).
+    pub archived: bool,
 }
 
 /// A pushed manifest. Several tags can point at one artifact.
@@ -148,6 +154,24 @@ pub struct Artifact {
     pub pushed_at: Option<String>,
     /// Last pull time.
     pub pulled_at: Option<String>,
+    /// OS and CPU of each image in it, attestations left out. `None` when
+    /// the provider does not report them. An image index media type alone
+    /// does not mean several platforms: buildx wraps a single-platform image
+    /// in an index to attach its provenance.
+    pub platforms: Option<Vec<Platform>>,
+}
+
+/// One OS and CPU an artifact runs on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Platform {
+    /// Operating system, such as `linux`.
+    pub os: String,
+    /// CPU architecture, such as `amd64`.
+    pub architecture: String,
+    /// CPU variant, such as `v8` for `arm64`.
+    pub variant: Option<String>,
+    /// Compressed size of this platform's image in bytes.
+    pub size_bytes: Option<u64>,
 }
 
 /// A tag on an artifact.

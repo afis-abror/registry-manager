@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Boxes, Cloud, KeyRound, LogOut, Menu, Moon, Sun, Users } from "lucide-react";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import type { Provider } from "../api/types";
+import { preloadPages } from "../pages/loaders";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useHealth, useProviders } from "../api/queries";
 import { cn } from "../lib/utils";
@@ -25,6 +27,20 @@ function Brand() {
       <span className="text-sm font-semibold text-foreground">Registry Manager</span>
     </div>
   );
+}
+
+/**
+ * Where a provider's sidebar entry goes. A Docker Hub account with no
+ * organizations has one namespace, and a self-hosted registry is one
+ * registry, so those open straight on their repositories instead of a
+ * one-row list.
+ */
+function providerHome(p: Provider): string {
+  // A self-hosted registry is a single registry.
+  if (p.kind === "oci" || p.kind === "zot") return `/providers/${p.id}/registries/default`;
+  const orgs = p.namespaces.filter((n) => n !== p.account);
+  if (p.kind === "docker_hub" && p.account && orgs.length === 0) return `/providers/${p.id}/registries/${encodeURIComponent(p.account)}`;
+  return `/providers/${p.id}`;
 }
 
 function NavItems({ onNavigate }: { onNavigate?: () => void }) {
@@ -54,7 +70,7 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
         <p className="mt-4 px-3 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Registries</p>
       ) : null}
       {providers.data?.map((p) => (
-        <NavLink key={p.id} to={`/providers/${p.id}`} onClick={onNavigate} className={navLink}>
+        <NavLink key={p.id} to={providerHome(p)} onClick={onNavigate} className={navLink}>
           <span
             className={cn("size-2 shrink-0 rounded-full", p.connected ? "bg-ok" : "bg-warning")}
             title={p.connected ? "Connected" : "Not connected"}
@@ -169,6 +185,7 @@ function UserMenu() {
 /** Sidebar from `lg` up, a slide-in sheet below it; the account lives in the header. */
 export function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(preloadPages, []);
 
   return (
     <div className="min-h-dvh bg-background">

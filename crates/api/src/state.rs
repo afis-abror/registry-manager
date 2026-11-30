@@ -32,6 +32,8 @@ pub struct AppState {
     pub dockerhub_base: Arc<str>,
     /// Docker Hub session tokens, reused across requests.
     pub dockerhub_tokens: Arc<dockerhub::TokenCache>,
+    /// Tokens and manifest details for self-hosted (OCI, zot) registries.
+    pub oci_cache: Arc<oci::OciCache>,
 }
 
 impl AppState {
@@ -63,6 +65,7 @@ impl AppState {
             oauth_endpoints: Arc::default(),
             dockerhub_base: Arc::from(dockerhub::DEFAULT_API_BASE),
             dockerhub_tokens: Arc::default(),
+            oci_cache: Arc::default(),
         })
     }
 

@@ -27,6 +27,8 @@ pub struct ProviderView {
     pub provider: Provider,
     /// Product name of the kind, for display.
     pub kind_label: &'static str,
+    /// What the UI calls the provider's auth method for its kind.
+    pub auth_label: &'static str,
     /// Supported optional operations.
     pub capabilities: Capabilities,
 }
@@ -35,6 +37,7 @@ fn capabilities(kind: ProviderKind) -> Capabilities {
     match kind {
         ProviderKind::Vultr => vultr::CAPABILITIES,
         ProviderKind::DockerHub => dockerhub::CAPABILITIES,
+        ProviderKind::Oci | ProviderKind::Zot => oci::CAPABILITIES,
         #[allow(unreachable_patterns, reason = "ProviderKind is non_exhaustive")]
         _ => Capabilities::default(),
     }
@@ -44,6 +47,7 @@ fn view(provider: Provider) -> ProviderView {
     ProviderView {
         capabilities: capabilities(provider.kind),
         kind_label: provider.kind.label(),
+        auth_label: provider.kind.method_label(provider.auth_method),
         provider,
     }
 }
@@ -63,6 +67,8 @@ pub struct KindView {
     pub account_label: Option<&'static str>,
     /// Whether extra namespaces (organizations) can be listed.
     pub takes_namespaces: bool,
+    /// Whether the registry's URL is asked for (self-hosted kinds).
+    pub takes_endpoint: bool,
     /// Methods the kind accepts, and whether this server can use each.
     pub auth_methods: Vec<AuthMethodView>,
 }
@@ -72,13 +78,15 @@ pub struct KindView {
 pub struct AuthMethodView {
     /// The method.
     pub method: AuthMethod,
+    /// What the UI calls it for this kind.
+    pub label: &'static str,
     /// False when the server lacks configuration for it.
     pub available: bool,
 }
 
 fn method_available(state: &AppState, kind: ProviderKind, method: AuthMethod) -> bool {
     match (kind, method) {
-        (_, AuthMethod::ApiKey) => true,
+        (_, AuthMethod::ApiKey | AuthMethod::Anonymous) => true,
         (ProviderKind::Vultr, AuthMethod::Oauth2) => state.vultr.oauth_app().is_some(),
         #[allow(unreachable_patterns, reason = "ProviderKind is non_exhaustive")]
         _ => false,
@@ -97,11 +105,13 @@ pub async fn kinds(State(state): State<AppState>, _: AuthUser) -> Json<Vec<KindV
                 secret_label: kind.secret_label(),
                 account_label: kind.account_label(),
                 takes_namespaces: kind.takes_namespaces(),
+                takes_endpoint: kind.takes_endpoint(),
                 auth_methods: kind
                     .auth_methods()
                     .iter()
                     .map(|&method| AuthMethodView {
                         method,
+                        label: kind.method_label(method),
                         available: method_available(&state, kind, method),
                     })
                     .collect(),
@@ -140,6 +150,8 @@ pub struct ProviderInput {
     pub account: Option<String>,
     /// Extra namespaces to browse, for kinds that take them.
     pub namespaces: Option<Vec<String>>,
+    /// Registry URL, for self-hosted kinds.
+    pub endpoint: Option<String>,
 }
 
 fn present(v: Option<&String>) -> Option<String> {
@@ -155,6 +167,7 @@ impl ProviderInput {
                 present(self.api_key.as_ref()).map(|api_key| ProviderAuth::ApiKey { api_key })
             }
             AuthMethod::Oauth2 => Some(ProviderAuth::Oauth2),
+            AuthMethod::Anonymous => Some(ProviderAuth::Anonymous),
         }
     }
 }
@@ -169,14 +182,51 @@ fn require_oauth_app(state: &AppState) -> ApiResult<OAuthApp<'_>> {
     })
 }
 
-/// Check an API key against the provider before storing it, with the
-/// account it belongs to when the kind needs one.
+/// Check credentials against the provider before storing them: an API key
+/// with the account it belongs to, or (`None`) anonymous access to a
+/// self-hosted registry.
 async fn verify_api_key(
     state: &AppState,
     kind: ProviderKind,
-    api_key: &str,
+    api_key: Option<&str>,
     profile: &ProviderProfile,
 ) -> ApiResult<()> {
+    if kind.takes_endpoint() {
+        let creds = storage::ProviderCredentials {
+            kind,
+            auth_method: if api_key.is_some() {
+                AuthMethod::ApiKey
+            } else {
+                AuthMethod::Anonymous
+            },
+            bearer: None,
+            refresh_token: None,
+            token_expires_at: None,
+            account: profile.account.clone(),
+            namespaces: Vec::new(),
+            endpoint: profile.endpoint.clone(),
+        };
+        let client = crate::connect::oci_client(state, &creds, api_key.map(str::to_owned))?;
+        return client.verify().await.map_err(|e| match e {
+            registry::RegistryError::Unauthorized(_) => {
+                ApiError::BadRequest(if api_key.is_some() {
+                    "the registry rejected this username and password".into()
+                } else {
+                    "the registry needs a login; choose Username + password".into()
+                })
+            }
+            registry::RegistryError::Transport(m) => {
+                ApiError::BadRequest(format!("could not reach the registry: {m}"))
+            }
+            registry::RegistryError::NotFound(_) => ApiError::BadRequest(
+                "no registry API at this address (GET /v2/ was not found)".into(),
+            ),
+            other => other.into(),
+        });
+    }
+    let Some(api_key) = api_key else {
+        return Ok(());
+    };
     let client: Box<dyn RegistryProvider> = match kind {
         ProviderKind::Vultr => Box::new(VultrClient::new(
             state.http.clone(),
@@ -213,8 +263,14 @@ fn profile_input(
     input: &ProviderInput,
     current: Option<&Provider>,
 ) -> ApiResult<Option<ProviderProfile>> {
-    if input.account.is_none() && input.namespaces.is_none() {
+    if input.account.is_none() && input.namespaces.is_none() && input.endpoint.is_none() {
         return Ok(None);
+    }
+    if !kind.takes_endpoint() && present(input.endpoint.as_ref()).is_some() {
+        return Err(ApiError::BadRequest(format!(
+            "{} takes no endpoint",
+            kind.label()
+        )));
     }
     if kind.account_label().is_none() && present(input.account.as_ref()).is_some() {
         return Err(ApiError::BadRequest(format!(
@@ -238,14 +294,27 @@ fn profile_input(
             .clone()
             .or_else(|| current.map(|c| c.namespaces.clone()))
             .unwrap_or_default(),
+        endpoint: input
+            .endpoint
+            .clone()
+            .or_else(|| current.and_then(|c| c.endpoint.clone())),
     }
     .normalized()?;
     Ok(Some(profile))
 }
 
-fn require_account(kind: ProviderKind, profile: &ProviderProfile) -> ApiResult<()> {
+/// The account (for a key-based login) and endpoint a kind cannot work
+/// without.
+fn require_account(
+    kind: ProviderKind,
+    method: AuthMethod,
+    profile: &ProviderProfile,
+) -> ApiResult<()> {
+    if kind.takes_endpoint() && profile.endpoint.is_none() {
+        return Err(ApiError::BadRequest("endpoint is required".into()));
+    }
     match kind.account_label() {
-        Some(label) if profile.account.is_none() => {
+        Some(label) if method == AuthMethod::ApiKey && profile.account.is_none() => {
             Err(ApiError::BadRequest(format!("{label} is required")))
         }
         _ => Ok(()),
@@ -310,9 +379,13 @@ pub async fn create(
     let name = present(input.name.as_ref())
         .ok_or_else(|| ApiError::BadRequest("name is required".into()))?;
     let profile = profile_input(kind, &input, None)?.unwrap_or_default();
-    require_account(kind, &profile)?;
-    if let ProviderAuth::ApiKey { api_key } = &auth {
-        verify_api_key(&state, kind, api_key, &profile).await?;
+    require_account(kind, method, &profile)?;
+    match &auth {
+        ProviderAuth::ApiKey { api_key } => {
+            verify_api_key(&state, kind, Some(api_key), &profile).await?;
+        }
+        ProviderAuth::Anonymous => verify_api_key(&state, kind, None, &profile).await?,
+        ProviderAuth::Oauth2 => {}
     }
     let provider = state
         .store
@@ -352,25 +425,33 @@ pub async fn update(
     }
     let profile = profile_input(current.kind, &input, Some(&current))?;
     if let Some(p) = &profile {
-        require_account(current.kind, p)?;
+        require_account(current.kind, method, p)?;
     }
-    // A new key, or a new account for the stored key, is checked first.
-    let account_changed = profile
+    // New credentials, or a new account or endpoint for the stored ones, are
+    // checked first.
+    let target_changed = profile
         .as_ref()
-        .is_some_and(|p| p.account != current.account);
-    let key = match &auth {
-        Some(ProviderAuth::ApiKey { api_key }) => Some(api_key.clone()),
-        _ if account_changed && current.auth_method == AuthMethod::ApiKey => {
-            state.store.credentials(&id).await?.bearer
+        .is_some_and(|p| p.account != current.account || p.endpoint != current.endpoint);
+    let check = profile.clone().unwrap_or_else(|| ProviderProfile {
+        account: current.account.clone(),
+        namespaces: current.namespaces.clone(),
+        endpoint: current.endpoint.clone(),
+    });
+    match &auth {
+        Some(ProviderAuth::ApiKey { api_key }) => {
+            verify_api_key(&state, current.kind, Some(api_key), &check).await?;
         }
-        _ => None,
-    };
-    if let Some(key) = key {
-        let check = profile.clone().unwrap_or_else(|| ProviderProfile {
-            account: current.account.clone(),
-            namespaces: current.namespaces.clone(),
-        });
-        verify_api_key(&state, current.kind, &key, &check).await?;
+        Some(ProviderAuth::Anonymous) => {
+            verify_api_key(&state, current.kind, None, &check).await?;
+        }
+        _ if target_changed && current.auth_method == AuthMethod::ApiKey => {
+            let key = state.store.credentials(&id).await?.bearer;
+            verify_api_key(&state, current.kind, key.as_deref(), &check).await?;
+        }
+        _ if target_changed && current.auth_method == AuthMethod::Anonymous => {
+            verify_api_key(&state, current.kind, None, &check).await?;
+        }
+        _ => {}
     }
     let provider = state
         .store

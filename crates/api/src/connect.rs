@@ -38,9 +38,17 @@ impl Connection {
         provider_id: &str,
         creds: ProviderCredentials,
     ) -> ApiResult<Self> {
+        if creds.kind.takes_endpoint() {
+            let client = oci_client(state, &creds, creds.bearer.clone())?;
+            return Ok(Self {
+                provider_id: provider_id.to_owned(),
+                creds,
+                client: Box::new(client),
+            });
+        }
         let bearer = creds.bearer.clone().ok_or_else(|| {
             ApiError::Conflict(match creds.auth_method {
-                AuthMethod::ApiKey => "provider has no API key".into(),
+                AuthMethod::ApiKey | AuthMethod::Anonymous => "provider has no API key".into(),
                 AuthMethod::Oauth2 => "provider is not connected; finish the OAuth2 login".into(),
             })
         })?;
@@ -83,6 +91,36 @@ impl Connection {
         let creds = refresh(state, &self.provider_id, &self.creds).await?;
         Self::build(state, &self.provider_id, creds)
     }
+}
+
+/// A client for a self-hosted registry. Anonymous providers send no
+/// credentials; the others log in as `account` with the stored secret.
+pub(crate) fn oci_client(
+    state: &AppState,
+    creds: &ProviderCredentials,
+    secret: Option<String>,
+) -> ApiResult<oci::OciClient> {
+    let endpoint = creds
+        .endpoint
+        .as_deref()
+        .ok_or_else(|| ApiError::Conflict("provider has no endpoint".into()))?;
+    let flavor = if creds.kind == ProviderKind::Zot {
+        oci::Flavor::Zot
+    } else {
+        oci::Flavor::Generic
+    };
+    let (username, password) = match creds.auth_method {
+        AuthMethod::Anonymous => (None, None),
+        _ => (creds.account.as_deref(), secret),
+    };
+    Ok(oci::OciClient::new(
+        state.http.clone(),
+        endpoint,
+        username,
+        password,
+        flavor,
+        state.oci_cache.clone(),
+    )?)
 }
 
 /// Run `$body` with `$p: &dyn RegistryProvider`; on a provider 401 with a

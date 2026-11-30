@@ -7,6 +7,7 @@ pub mod auth;
 mod authorize;
 mod connect;
 pub mod error;
+mod newest;
 mod providers;
 mod registries;
 pub mod state;

@@ -1,3 +1,5 @@
+import type { Platform } from "../api/types";
+
 /** `1536` -> `1.5 KB`. Binary units, as registries report sizes. */
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null || !Number.isFinite(bytes)) return "n/a";
@@ -41,6 +43,11 @@ export function imageRef(urn: string, name: string): string {
 /** A real content digest; providers without one get a placeholder id. */
 export function isDigest(value: string): boolean {
   return /^sha256:[0-9a-f]+$/.test(value);
+}
+
+/** `linux/arm64/v8`, as `docker pull --platform` spells it. */
+export function platformLabel(p: Platform): string {
+  return [p.os, p.architecture, p.variant].filter(Boolean).join("/");
 }
 
 /** The `docker pull` reference for a tag or digest. */

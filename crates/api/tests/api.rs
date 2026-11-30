@@ -601,17 +601,113 @@ async fn provider_kinds_say_which_auth_methods_this_server_can_use() {
         assert_eq!(kinds[1]["account_label"], "Docker ID");
         assert_eq!(
             kinds[1]["auth_methods"],
-            json!([{"method": "api_key", "available": true}])
+            json!([{"method": "api_key", "label": "Access token", "available": true}])
         );
         assert_eq!(vultr["short_name"], "Vultr");
         let methods = vultr["auth_methods"].as_array().unwrap();
-        assert_eq!(methods[0], json!({"method": "api_key", "available": true}));
+        assert_eq!(
+            methods[0],
+            json!({"method": "api_key", "label": "API key", "available": true})
+        );
         assert_eq!(
             methods[1],
-            json!({"method": "oauth2", "available": configured})
+            json!({"method": "oauth2", "label": "OAuth2", "available": configured})
         );
+        let zot = &kinds[2];
+        assert_eq!(zot["kind"], "zot");
+        assert_eq!(zot["takes_endpoint"], true);
+        assert_eq!(
+            zot["auth_methods"][1],
+            json!({"method": "anonymous", "label": "Anonymous", "available": true})
+        );
+        assert_eq!(kinds[3]["kind"], "oci");
         assert!(!kinds.to_string().contains("\"cs\""));
     }
+}
+
+#[tokio::test]
+async fn an_anonymous_zot_registry_is_checked_then_browsed_newest_first() {
+    let Some(ctx) = setup().await else {
+        return;
+    };
+    // The mock stands in for zot at the provider's endpoint.
+    Mock::given(method("GET"))
+        .and(path("/v2/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&ctx.vultr)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/_zot/ext/search"))
+        .and(body_string_contains("RepoListWithNewestImage"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data": {"RepoListWithNewestImage": {
+                "Page": {"TotalCount": 2},
+                "Results": [
+                    {"Name": "old/app", "LastUpdated": "2026-01-01T00:00:00Z", "DownloadCount": 4},
+                    {"Name": "new/app", "LastUpdated": "2026-11-30T00:00:00Z", "DownloadCount": 1}
+                ]
+            }}}),
+        ))
+        .mount(&ctx.vultr)
+        .await;
+
+    let bad = json!({"name": "zot", "kind": "zot", "auth_method": "anonymous", "endpoint": "https://x/v2/"});
+    let (status, _) = send(
+        &ctx.app,
+        "POST",
+        "/api/providers",
+        Some(&ctx.admin),
+        Some(bad),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "endpoint is the origin only"
+    );
+    let new = json!({"name": "zot", "kind": "zot", "auth_method": "anonymous", "endpoint": ctx.vultr.uri()});
+    let (status, p) = send(
+        &ctx.app,
+        "POST",
+        "/api/providers",
+        Some(&ctx.admin),
+        Some(new),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["connected"], true);
+    assert_eq!(p["capabilities"]["delete_repositories"], false);
+    let pid = p["id"].as_str().unwrap().to_owned();
+
+    let (_, regs) = send(
+        &ctx.app,
+        "GET",
+        &format!("/api/providers/{pid}/registries"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(regs["items"][0]["id"], "default");
+    let (status, repos) = send(
+        &ctx.app,
+        "GET",
+        &format!("/api/providers/{pid}/registries/default/repositories"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{repos}");
+    assert_eq!(repos["items"][0]["name"], "new/app");
+    assert_eq!(repos["items"][1]["pull_count"], 4);
+
+    send(
+        &ctx.app,
+        "DELETE",
+        &format!("/api/providers/{pid}"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
 }
 
 #[tokio::test]

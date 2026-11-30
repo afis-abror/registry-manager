@@ -125,13 +125,14 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api"
-version = "0.1.9002"
+version = "0.1.9003"
 dependencies = [
  "axum",
  "chrono",
  "dockerhub",
  "domain",
  "jsonwebtoken",
+ "oci",
  "registry",
  "reqwest",
  "serde",
@@ -150,7 +151,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.1.9002"
+version = "0.1.9003"
 dependencies = [
  "anyhow",
  "api",
@@ -725,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "dockerhub"
-version = "0.1.9002"
+version = "0.1.9003"
 dependencies = [
  "async-trait",
  "registry",
@@ -741,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "0.1.9002"
+version = "0.1.9003"
 dependencies = [
  "figment",
  "serde",
@@ -1695,6 +1696,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oci"
+version = "0.1.9003"
+dependencies = [
+ "async-trait",
+ "registry",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2159,7 +2176,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "registry"
-version = "0.1.9002"
+version = "0.1.9003"
 dependencies = [
  "async-trait",
  "serde",
@@ -2918,7 +2935,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storage"
-version = "0.1.9002"
+version = "0.1.9003"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2931,6 +2948,7 @@ dependencies = [
  "serde",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -3486,7 +3504,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vultr"
-version = "0.1.9002"
+version = "0.1.9003"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

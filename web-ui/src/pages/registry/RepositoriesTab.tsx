@@ -1,4 +1,4 @@
-import { Copy, FolderOpen, Trash2 } from "lucide-react";
+import { Archive, Copy, FolderOpen, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -21,11 +21,19 @@ export function RepositoriesTab({ pid, rid, urn }: { pid: string; rid: string; u
   const navigate = useNavigate();
   const provider = useProvider(pid);
   const can = useCan(pid, rid);
-  const canDelete = provider.data?.capabilities.delete_images ?? false;
+  const canDelete = provider.data?.capabilities.delete_repositories ?? false;
   const pager = useCursor();
   const repos = useRepositories(pid, rid, pager.cursor);
   const remove = useDeleteRepository(pid, rid);
   const [target, setTarget] = useState<Repository | null>(null);
+
+  const items = repos.data?.items ?? [];
+  // A plain OCI registry reports none of these; drop columns nothing fills.
+  const cols = {
+    artifacts: items.some((r) => r.artifact_count != null),
+    pulls: items.some((r) => r.pull_count != null),
+    updated: items.some((r) => r.updated_at != null),
+  };
 
   if (repos.isPending) return <TableSkeleton columns={4} label="Loading repositories" />;
   if (repos.isError) return <ErrorState error={repos.error} retry={() => repos.refetch()} providerId={pid} />;
@@ -43,9 +51,9 @@ export function RepositoriesTab({ pid, rid, urn }: { pid: string; rid: string; u
           <thead>
             <tr>
               <Th>Image</Th>
-              <Th className="text-right">Artifacts</Th>
-              <Th className="hidden text-right sm:table-cell">Pulls</Th>
-              <Th className="hidden md:table-cell">Updated</Th>
+              {cols.artifacts ? <Th className="text-right">Artifacts</Th> : null}
+              {cols.pulls ? <Th className="hidden text-right sm:table-cell">Pulls</Th> : null}
+              {cols.updated ? <Th className="hidden md:table-cell">Updated</Th> : null}
               <Th className="w-0">
                 <span className="sr-only">Actions</span>
               </Th>
@@ -55,14 +63,22 @@ export function RepositoriesTab({ pid, rid, urn }: { pid: string; rid: string; u
             {repos.data.items.map((r) => (
               <Tr key={r.id}>
                 <Td>
-                  <Link to={`/providers/${pid}/registries/${rid}/repositories/${seg(r.id)}`} className="font-medium text-primary hover:underline">
-                    {r.name}
-                  </Link>
-                  {r.description ? <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{r.description}</p> : null}
+                  <span className="inline-flex items-center gap-2">
+                    <Link to={`/providers/${pid}/registries/${rid}/repositories/${seg(r.id)}`} className="font-medium text-primary hover:underline">
+                      {r.name}
+                    </Link>
+                    {r.archived ? (
+                      <Archive className="size-4 shrink-0 text-muted-foreground" aria-label="Archived" role="img">
+                        <title>Archived: pull only, no new pushes</title>
+                      </Archive>
+                    ) : null}
+                  </span>
                 </Td>
-                <Td className="text-right tnum">{r.artifact_count ?? "n/a"}</Td>
-                <Td className="hidden text-right tnum sm:table-cell">{r.pull_count}</Td>
-                <Td className="hidden whitespace-nowrap text-muted-foreground md:table-cell">{formatTime(r.updated_at)}</Td>
+                {cols.artifacts ? <Td className="text-right tnum">{r.artifact_count ?? "n/a"}</Td> : null}
+                {cols.pulls ? <Td className="hidden text-right tnum sm:table-cell">{r.pull_count ?? "n/a"}</Td> : null}
+                {cols.updated ? (
+                  <Td className="hidden whitespace-nowrap text-muted-foreground md:table-cell">{formatTime(r.updated_at)}</Td>
+                ) : null}
                 <Td className="py-1">
                   <ActionsMenu label={`Actions for ${r.name}`}>
                     <ActionItem icon={<FolderOpen />} onSelect={() => navigate(`/providers/${pid}/registries/${rid}/repositories/${seg(r.id)}`)}>
@@ -77,7 +93,7 @@ export function RepositoriesTab({ pid, rid, urn }: { pid: string; rid: string; u
                       allowed={can.delete}
                       destructive
                       disabled={!canDelete}
-                      reason={`${provider.data?.kind_label ?? "This provider"} cannot delete images through its API`}
+                      reason={`${provider.data?.kind_label ?? "This provider"} cannot delete whole repositories through its API; delete their images instead`}
                       onSelect={() => setTarget(r)}
                     >
                       Delete

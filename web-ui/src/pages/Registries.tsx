@@ -1,5 +1,5 @@
 import { Copy, FolderOpen, Globe, Lock, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { apiErrorMessage } from "../api/client";
@@ -32,8 +32,23 @@ export default function Registries() {
   const [creating, setCreating] = useState(false);
   const [target, setTarget] = useState<Registry | null>(null);
   const canManage = allows(me, pid, null, "write") && provider.data?.capabilities.manage_registries;
+  const items = registries.data?.items ?? [];
+  // Docker Hub namespaces have no region, plan, or quota; drop columns nothing fills.
+  const hasRegion = items.some((r) => r.region != null);
+  const hasStorage = items.some((r) => r.storage_used_bytes != null || r.storage_allowed_bytes != null);
+  const hasPrice = items.some((r) => r.monthly_price != null);
+  // A provider whose registries cannot be managed and that has just one (a
+  // Docker Hub account without organizations) opens straight on it.
+  const only =
+    pager.page === 1 && provider.data?.capabilities.manage_registries === false && items.length === 1 && !registries.data?.next_cursor
+      ? items[0]
+      : null;
+  useEffect(() => {
+    if (only) navigate(`/providers/${pid}/registries/${only.id}`, { replace: true });
+  }, [only, pid, navigate]);
 
-  if (provider.isPending)
+  // While redirecting, keep the skeleton up instead of flashing a one-row table.
+  if (provider.isPending || only)
     return (
       <div role="status" aria-label="Loading registries">
         <PageHeaderSkeleton actions={1} />
@@ -76,9 +91,9 @@ export default function Registries() {
               <tr>
                 <Th>Name</Th>
                 <Th className="hidden md:table-cell">Pull prefix</Th>
-                <Th className="hidden sm:table-cell">Region</Th>
-                <Th>Storage</Th>
-                <Th className="hidden text-right lg:table-cell">Price</Th>
+                {hasRegion ? <Th className="hidden sm:table-cell">Region</Th> : null}
+                {hasStorage ? <Th>Storage</Th> : null}
+                {hasPrice ? <Th className="hidden text-right lg:table-cell">Price</Th> : null}
                 <Th className="w-0">
                   <span className="sr-only">Actions</span>
                 </Th>
@@ -110,11 +125,15 @@ export default function Registries() {
                       {r.urn ? <CopyButton value={r.urn} label="Copy pull prefix" /> : null}
                     </div>
                   </Td>
-                  <Td className="hidden uppercase sm:table-cell">{r.region ?? "n/a"}</Td>
-                  <Td>
-                    <StorageBar used={r.storage_used_bytes} allowed={r.storage_allowed_bytes} />
-                  </Td>
-                  <Td className="hidden text-right tnum lg:table-cell">{r.monthly_price != null ? `$${r.monthly_price.toFixed(2)}/mo` : "n/a"}</Td>
+                  {hasRegion ? <Td className="hidden uppercase sm:table-cell">{r.region ?? "n/a"}</Td> : null}
+                  {hasStorage ? (
+                    <Td>
+                      <StorageBar used={r.storage_used_bytes} allowed={r.storage_allowed_bytes} />
+                    </Td>
+                  ) : null}
+                  {hasPrice ? (
+                    <Td className="hidden text-right tnum lg:table-cell">{r.monthly_price != null ? `$${r.monthly_price.toFixed(2)}/mo` : "n/a"}</Td>
+                  ) : null}
                   <Td className="py-1">
                     <ActionsMenu label={`Actions for ${r.name}`}>
                       <ActionItem icon={<FolderOpen />} onSelect={() => navigate(`/providers/${pid}/registries/${r.id}`)}>

@@ -28,3 +28,6 @@ npm-debug.log*
 .agents/
 .kiro/
 /HANDOFF.md
+
+# Local dev registry login, made by scripts/dev-registries.sh
+/dev/zot/htpasswd
