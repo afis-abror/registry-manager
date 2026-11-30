@@ -1,0 +1,65 @@
+# Operations
+
+## Production
+
+Registry Manager runs on Kubernetes in the `registry-manager` namespace,
+served at https://registry.afis.me and https://registry.ngstech.co.id. Both
+hosts reach the same instance: the UI calls `/api`, `/auth` and `/health` on
+its own origin.
+
+| Part | Deployment | Image | Released by |
+|---|---|---|---|
+| server | `server` | `afisme/registry-manager:vX.Y.Z` | a `v*` tag, `.github/workflows/server.yml` |
+| web | `web` | `afisme/registry-manager-web:sha-<commit>` | a push to `main` touching `web-ui/`, `.github/workflows/web.yml` |
+
+The ingress sends `/api/`, `/auth/` and `/health` to `server` and everything
+else to `web`. The web image is nginx serving `web-ui/dist` with a fallback to
+`index.html` for client routes, `/assets/` cached as immutable, and the
+security headers and CSP the server does not set (`web-ui/nginx.conf`). The CSP
+allows the inline theme script in `index.html` by its hash; `web.yml` fails
+when the two disagree (`.github/scripts/check-csp-hash.sh`).
+
+Each workflow tests, builds, pushes to Docker Hub, prunes all but the newest
+four release tags, then rolls out the new image by digest. The server
+Deployment uses `Recreate`, so migrations never run from two versions at once.
+
+To release the server, bump the root `Cargo.toml` version on `main`, then tag
+that commit `v<version>`. The workflow refuses a tag that does not match.
+
+### OAuth2 with Vultr
+
+`REGISTRY_VULTR__OAUTH_REDIRECT_URI` is
+`https://registry.ngstech.co.id/oauth/callback`, and the Vultr OAuth
+application needs that callback. The session token lives in the browser per
+origin, so start **Connect** with OAuth2 from `registry.ngstech.co.id`; API-key
+providers work from either host. For API keys, allow the cluster's egress
+address in the Vultr portal (*Account → API*).
+
+### Secrets
+
+The repository is public, and so are its Actions logs.
+
+| GitHub secret | Holds |
+|---|---|
+| `DOCKER_USERNAME`, `DOCKER_TOKEN` | Docker Hub push; the token needs Read, Write and Delete |
+| `KUBE_SERVER` | Kubernetes API server URL |
+| `KUBE_CA_DATA` | base64 CA bundle of that server |
+| `KUBE_TOKEN` | token of the `ci-deployer` service account |
+
+`.github/scripts/kubeconfig.sh` builds the kubeconfig from the three `KUBE_*`
+secrets and masks the API host in the logs. `ci-deployer` may only update and
+watch Deployments in `registry-manager`; it cannot read Secrets or reach other
+namespaces. Do not print pod logs or `kubectl describe` output from CI.
+
+The instance secrets (`REGISTRY_DATABASE__URL`, `REGISTRY_JWT__SECRET`,
+`REGISTRY_SECRET_KEY`, and the `VULTR_*` OAuth application) live in the
+cluster Secret `registry-manager-secrets`. The pod writes nothing to disk and
+runs with a read-only filesystem. Losing `REGISTRY_SECRET_KEY` makes every
+stored provider credential unreadable.
+
+### What agents may touch
+
+Agents may read the workflow runs and the Deployments' status. Changing the
+cluster, the Secrets or the DNS records is the operator's job, done from the
+cluster configuration repository, not from here. The rule that live
+registries are read-only applies to the production instance too.

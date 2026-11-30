@@ -1,0 +1,4 @@
+# The image needs only the built SPA and the nginx config.
+*
+!dist
+!nginx.conf

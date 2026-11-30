@@ -223,6 +223,7 @@ Rules for AI agents working on this repo are in [`AGENTS.md`](AGENTS.md).
 | Task | Status |
 |---|---|
 | Workspace, CI, Docker, agent rules | Done |
+| Image publishing and deployment in CI (see [docs/operations.md](docs/operations.md)) | Done |
 | Storage: users, providers, OAuth states, encrypted secrets | Done |
 | Vultr client: registries, repositories, artifacts, robots, retention, docker credentials | Done |
 | OAuth2 with PKCE, token refresh | Done |
