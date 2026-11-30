@@ -41,6 +41,10 @@ async fn setup() -> Option<Ctx> {
 }
 
 async fn setup_with_oauth_client(configured: bool) -> Option<Ctx> {
+    setup_with(configured, "http://localhost:8080/oauth/callback").await
+}
+
+async fn setup_with(configured: bool, redirect_uris: &str) -> Option<Ctx> {
     let url = std::env::var("TEST_DATABASE_URL").ok()?;
     let store = Store::connect(&url, 4, SecretBox::from_base64(KEY).unwrap())
         .await
@@ -69,7 +73,7 @@ async fn setup_with_oauth_client(configured: bool) -> Option<Ctx> {
         } else {
             String::new()
         },
-        oauth_redirect_uri: "http://localhost:8080/oauth/callback".into(),
+        oauth_redirect_uri: redirect_uris.into(),
         oauth_scope: String::new(),
     };
     let state = AppState::new(store, "jwt-secret", 3600, config, None)
@@ -94,7 +98,22 @@ async fn send(
     token: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    send_from(app, None, method, uri, token, body).await
+}
+
+/// [`send`] from a browser on `origin`, which it puts in the `Origin` header.
+async fn send_from(
+    app: &Router,
+    origin: Option<&str>,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let mut req = Request::builder().method(method).uri(uri);
+    if let Some(o) = origin {
+        req = req.header("origin", o);
+    }
     if let Some(t) = token {
         req = req.header("authorization", format!("Bearer {t}"));
     }
@@ -393,6 +412,120 @@ async fn oauth_login_then_refresh_on_provider_401() {
     .await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list["items"][0]["name"], "after-refresh");
+
+    send(
+        &ctx.app,
+        "DELETE",
+        &format!("/api/providers/{pid}"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn oauth_callback_follows_the_domain_the_login_started_on() {
+    let Some(ctx) = setup_with(
+        true,
+        "https://a.example/oauth/callback, https://b.example/oauth/callback",
+    )
+    .await
+    else {
+        return;
+    };
+    Mock::given(method("GET"))
+        .and(path(
+            "/v2/oidc/provider/oidc-1/.well-known/openid-configuration",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authorization_endpoint": "https://console.vultr.example/oauth/authorize",
+            "token_endpoint": format!("{}/v2/oidc/provider/oidc-1/token", ctx.vultr.uri()),
+        })))
+        .mount(&ctx.vultr)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/oidc/provider/oidc-1/token"))
+        .and(body_string_contains(
+            "redirect_url=https%3A%2F%2Fb.example%2Foauth%2Fcallback",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "at-b", "refresh_token": "rt-b", "expires_in": 3600
+        })))
+        .expect(1)
+        .mount(&ctx.vultr)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/registries"))
+        .and(header("authorization", "Bearer at-b"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"registries": []})))
+        .mount(&ctx.vultr)
+        .await;
+
+    let (_, config) = send(
+        &ctx.app,
+        "GET",
+        "/api/oauth/config?origin=https://a.example",
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(config["redirect_uri"], "https://a.example/oauth/callback");
+    assert_eq!(config["redirect_uris"].as_array().unwrap().len(), 2);
+    let (_, config) = send(
+        &ctx.app,
+        "GET",
+        "/api/oauth/config?origin=https://c.example",
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(config["redirect_uri"], Value::Null, "unlisted domain");
+
+    let new = json!({"name": "two-domains", "kind": "vultr", "auth_method": "oauth2"});
+    let (_, provider) = send(
+        &ctx.app,
+        "POST",
+        "/api/providers",
+        Some(&ctx.admin),
+        Some(new),
+    )
+    .await;
+    let pid = provider["id"].as_str().unwrap().to_owned();
+    let start_uri = format!("/api/providers/{pid}/oauth/start");
+
+    for origin in [None, Some("https://evil.example")] {
+        let (status, body) =
+            send_from(&ctx.app, origin, "POST", &start_uri, Some(&ctx.admin), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{origin:?}: {body}");
+    }
+
+    let (status, start) = send_from(
+        &ctx.app,
+        Some("https://b.example"),
+        "POST",
+        &start_uri,
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{start}");
+    let authorize = url::Url::parse(start["authorize_url"].as_str().unwrap()).unwrap();
+    let q: std::collections::HashMap<String, String> =
+        authorize.query_pairs().into_owned().collect();
+    assert_eq!(q["redirect_uri"], "https://b.example/oauth/callback");
+
+    // The callback page posts without caring which domain it is on; the
+    // server repeats the URL stored with the login.
+    let (status, connected) = send(
+        &ctx.app,
+        "POST",
+        "/api/oauth/callback",
+        Some(&ctx.admin),
+        Some(json!({"code": "c", "state": q["state"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{connected}");
+    assert_eq!(connected["connected"], true);
 
     send(
         &ctx.app,

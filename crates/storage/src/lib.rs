@@ -117,6 +117,27 @@ fn split_namespaces(stored: &str) -> Vec<String> {
         .collect()
 }
 
+/// An OAuth2 login waiting for its callback.
+#[derive(Clone)]
+pub struct PendingLogin {
+    /// Provider being connected.
+    pub provider_id: String,
+    /// PKCE verifier for the token exchange.
+    pub code_verifier: String,
+    /// Callback URL the login started with; `None` on rows from before it
+    /// was stored.
+    pub redirect_uri: Option<String>,
+}
+
+impl std::fmt::Debug for PendingLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("provider_id", &self.provider_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Decrypted secrets of one provider.
 #[derive(Clone)]
 pub struct ProviderCredentials {
@@ -664,6 +685,7 @@ impl Store {
         provider_id: &str,
         state: &str,
         code_verifier: &str,
+        redirect_uri: &str,
         ttl_secs: i64,
     ) -> Result<()> {
         oauth_states::Entity::delete_many()
@@ -678,6 +700,7 @@ impl Store {
                 .secrets
                 .encrypt(code_verifier, &aad("oauth_states.code_verifier", state))?),
             expires_at: Set(now_s() + ttl_secs),
+            redirect_uri: Set(redirect_uri.to_owned()),
         }
         .insert(&self.db)
         .await
@@ -685,13 +708,13 @@ impl Store {
         Ok(())
     }
 
-    /// Consume a pending login: returns `(provider_id, code_verifier)` once.
-    /// A second call with the same state, or an expired one, returns `None`.
+    /// Consume a pending login once. A second call with the same state, or
+    /// an expired one, returns `None`.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Storage`] on a database failure.
-    pub async fn take_oauth_state(&self, state: &str) -> Result<Option<(String, String)>> {
+    pub async fn take_oauth_state(&self, state: &str) -> Result<Option<PendingLogin>> {
         let Some(row) = oauth_states::Entity::find_by_id(state)
             .one(&self.db)
             .await
@@ -710,7 +733,11 @@ impl Store {
             &row.code_verifier_enc,
             &aad("oauth_states.code_verifier", state),
         )?;
-        Ok(Some((row.provider_id, verifier)))
+        Ok(Some(PendingLogin {
+            provider_id: row.provider_id,
+            code_verifier: verifier,
+            redirect_uri: (!row.redirect_uri.is_empty()).then_some(row.redirect_uri),
+        }))
     }
 }
 

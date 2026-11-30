@@ -98,7 +98,7 @@ cargo run -p app             # API on :7790
 cd web-ui && npm ci && npm run dev   # http://localhost:5173, proxies /api to :7790
 ```
 
-With the dev server, set `REGISTRY_VULTR__OAUTH_REDIRECT_URI=http://localhost:5173/oauth/callback`.
+With the dev server, add `http://localhost:5173/oauth/callback` to `REGISTRY_VULTR__OAUTH_REDIRECT_URI`.
 
 ## Connecting Vultr
 
@@ -110,9 +110,12 @@ the key; the server checks it with Vultr before saving it.
 provider.
 
 1. Register an OAuth application in the Vultr Console (*Manage Organization →
-   OAuth Applications*, root user only). Its callback URL is
+   OAuth Applications*, root user only). Its callback URLs are the ones in
    `REGISTRY_VULTR__OAUTH_REDIRECT_URI` (default
-   `http://localhost:8080/oauth/callback`; the add provider dialog shows it).
+   `http://localhost:8080/oauth/callback`). Serving the UI on several
+   domains? List one callback per domain, separated by commas; a login uses
+   the one on the domain the browser is on, and the add provider dialog
+   shows which.
    Vultr accepts `https://` callbacks, and `http://` only for `localhost`
    while the application is a draft. A draft can be authorized only by
    accounts on its allowlist.
@@ -227,6 +230,7 @@ Rules for AI agents working on this repo are in [`AGENTS.md`](AGENTS.md).
 | Storage: users, providers, OAuth states, encrypted secrets | Done |
 | Vultr client: registries, repositories, artifacts, robots, retention, docker credentials | Done |
 | OAuth2 with PKCE, token refresh | Done |
+| OAuth2 callback per domain (several hosts, one OAuth application) | Done |
 | API with JWT sessions and admin write guard | Done |
 | Web UI: providers, registries, repositories, artifacts, robots, retention, docker login | Done |
 | Verify the "Known limits" against a live Vultr account | To do |

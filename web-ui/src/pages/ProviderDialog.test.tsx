@@ -8,7 +8,7 @@ import { ProviderDialog } from "./ProviderDialog";
 
 vi.mock("../lib/redirect", () => ({ redirectTo: vi.fn() }));
 
-function oauthConfig(enabled: boolean) {
+function oauthConfig(enabled: boolean, redirect_uri: string | null = "http://10.8.0.3:8080/oauth/callback") {
   vi.spyOn(api, "get").mockImplementation(async (url: string) => {
     if (url === "/api/provider-kinds")
       return {
@@ -36,7 +36,8 @@ function oauthConfig(enabled: boolean) {
           },
         ],
       };
-    if (url === "/api/oauth/config") return { data: { enabled, redirect_uri: "http://10.8.0.3:8080/oauth/callback" } };
+    if (url === "/api/oauth/config")
+      return { data: { enabled, redirect_uri, redirect_uris: ["https://a.example/oauth/callback", "https://b.example/oauth/callback"] } };
     if (url === "/api/providers") return { data: [] };
     throw new Error(`unexpected GET ${url}`);
   });
@@ -59,6 +60,14 @@ describe("ProviderDialog", () => {
 
     await waitFor(() => expect(redirectTo).toHaveBeenCalledWith("https://vultr.example/authorize"));
     expect(post).toHaveBeenCalledWith("/api/providers", { name: "Vultr", kind: "vultr", auth_method: "oauth2" });
+  });
+
+  it("blocks OAuth2 on a domain that is not a listed callback", async () => {
+    oauthConfig(true, null);
+    renderRoute(<ProviderDialog open onOpenChange={() => {}} />);
+    await userEvent.click(await screen.findByRole("radio", { name: "OAuth2" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("open this app from a.example or b.example");
+    expect(screen.getByRole("button", { name: "Continue to Vultr" })).toBeDisabled();
   });
 
   it("disables OAuth2 when the server has no client", async () => {

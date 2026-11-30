@@ -52,18 +52,29 @@ async fn providers_keep_secrets_encrypted_and_oauth_states_are_single_use() {
     assert!(!o.connected);
 
     store
-        .create_oauth_state(&o.id, "state-1", "verifier-1", 600)
+        .create_oauth_state(
+            &o.id,
+            "state-1",
+            "verifier-1",
+            "https://b.example/oauth/callback",
+            600,
+        )
         .await
         .unwrap();
-    let taken = store.take_oauth_state("state-1").await.unwrap();
-    assert_eq!(taken, Some((o.id.clone(), "verifier-1".to_owned())));
-    assert_eq!(store.take_oauth_state("state-1").await.unwrap(), None);
+    let taken = store.take_oauth_state("state-1").await.unwrap().unwrap();
+    assert_eq!(taken.provider_id, o.id);
+    assert_eq!(taken.code_verifier, "verifier-1");
+    assert_eq!(
+        taken.redirect_uri.as_deref(),
+        Some("https://b.example/oauth/callback")
+    );
+    assert!(store.take_oauth_state("state-1").await.unwrap().is_none());
 
     store
-        .create_oauth_state(&o.id, "state-old", "v", -1)
+        .create_oauth_state(&o.id, "state-old", "v", "", -1)
         .await
         .unwrap();
-    assert_eq!(store.take_oauth_state("state-old").await.unwrap(), None);
+    assert!(store.take_oauth_state("state-old").await.unwrap().is_none());
 
     store
         .save_tokens(&o.id, "at-1", Some("rt-1"), Some(1))

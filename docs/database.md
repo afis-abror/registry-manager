@@ -80,6 +80,7 @@ OAuth2 logins in progress. A row is deleted when its callback arrives
 | `provider_id` | `TEXT` NOT NULL | FK `providers(id)` ON DELETE CASCADE |
 | `code_verifier_enc` | `TEXT` NOT NULL | encrypted PKCE verifier; AAD `oauth_states.code_verifier:<state>` |
 | `expires_at` | `BIGINT` NOT NULL | epoch **seconds**; ten minutes after start |
+| `redirect_uri` | `TEXT` NOT NULL DEFAULT `''` | callback URL the login started with, repeated in the token exchange; empty on rows from before `m0005` |
 
 Index `ix_oauth_states_expires_at` on `expires_at`.
 
@@ -99,6 +100,7 @@ Index `ix_oauth_states_expires_at` on `expires_at`.
 | `m0002_oauth_client_from_config` | drops `providers.oauth_client_id`, `providers.oauth_client_secret_enc`, and `ck_providers_oauth_client` |
 | `m0003_docker_hub` | allows `kind = 'docker_hub'`; adds `providers.account` and `providers.namespaces` |
 | `m0004_user_grants` | renames role `viewer` to `user` (existing viewers get no grants); adds `grants` |
+| `m0005_oauth_state_redirect` | adds `oauth_states.redirect_uri` |
 
 ## Checking this document against a database
 

@@ -15,6 +15,9 @@ pub struct Model {
     pub code_verifier_enc: String,
     /// Epoch seconds after which the state is rejected.
     pub expires_at: i64,
+    /// Callback URL sent in the authorize URL; empty on rows from before
+    /// `m0005`.
+    pub redirect_uri: String,
 }
 
 /// No relations are navigated from code.

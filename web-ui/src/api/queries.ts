@@ -114,10 +114,12 @@ export function useProviderKinds(enabled: boolean) {
   });
 }
 
+/** OAuth2 setup as seen from this domain; `redirect_uri` is null when the domain is not a listed callback. */
 export function useOAuthConfig(enabled: boolean) {
+  const origin = window.location.origin;
   return useQuery({
-    queryKey: ["oauth-config"],
-    queryFn: () => get<{ enabled: boolean; redirect_uri: string }>("/api/oauth/config"),
+    queryKey: ["oauth-config", origin],
+    queryFn: () => get<{ enabled: boolean; redirect_uri: string | null; redirect_uris: string[] }>("/api/oauth/config", { origin }),
     enabled,
     staleTime: Infinity,
   });

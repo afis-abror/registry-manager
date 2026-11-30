@@ -1,7 +1,7 @@
 //! Provider CRUD, connection test, and the OAuth2 login flow.
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::Extension;
 use axum::Json;
 use domain::{AuthMethod, OAuthApp, Permissions, Provider, ProviderKind};
@@ -408,13 +408,44 @@ pub async fn test(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// `GET /api/oauth/config`: whether OAuth2 is configured, and the redirect
-/// URI the Vultr application must list. Never includes the client secret.
-pub async fn oauth_config(State(state): State<AppState>, _: AuthUser) -> Json<serde_json::Value> {
+/// `GET /api/oauth/config` query.
+#[derive(Debug, Deserialize)]
+pub struct OAuthConfigQuery {
+    /// The browser's `location.origin`; a same-origin `GET` carries no
+    /// `Origin` header.
+    pub origin: Option<String>,
+}
+
+/// `GET /api/oauth/config`: whether OAuth2 is configured, the callback URL a
+/// login from `origin` would use (`null` when that domain is not listed),
+/// and every callback URL the Vultr application must list. Never includes
+/// the client secret.
+pub async fn oauth_config(
+    State(state): State<AppState>,
+    _: AuthUser,
+    Query(q): Query<OAuthConfigQuery>,
+) -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "enabled": state.vultr.oauth_app().is_some(),
-        "redirect_uri": state.vultr.oauth_redirect_uri,
+        "redirect_uri": state.vultr.redirect_uri_for(q.origin.as_deref()),
+        "redirect_uris": state.vultr.redirect_uris().collect::<Vec<_>>(),
     }))
+}
+
+/// The callback URL on the domain the browser is using, from the `Origin`
+/// header browsers attach to every `POST`.
+fn redirect_uri_for_request<'a>(state: &'a AppState, headers: &HeaderMap) -> ApiResult<&'a str> {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .filter(|o| *o != "null");
+    state.vultr.redirect_uri_for(origin).ok_or_else(|| {
+        ApiError::BadRequest(format!(
+            "{} is not a callback domain on this server; add {}/oauth/callback to REGISTRY_VULTR__OAUTH_REDIRECT_URI and to the Vultr application",
+            origin.unwrap_or("this domain"),
+            origin.unwrap_or("https://<domain>"),
+        ))
+    })
 }
 
 /// `POST /api/providers/{id}/oauth/start` response.
@@ -433,6 +464,7 @@ pub struct OAuthStart {
 pub async fn oauth_start(
     State(state): State<AppState>,
     _: AuthUser,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult<Json<OAuthStart>> {
     let provider = state.store.get_provider(&id).await?;
@@ -440,17 +472,24 @@ pub async fn oauth_start(
         return Err(ApiError::BadRequest("provider does not use OAuth2".into()));
     }
     let app = require_oauth_app(&state)?;
+    let redirect_uri = redirect_uri_for_request(&state, &headers)?;
     let endpoints = state.oauth_endpoints(app.provider_id).await?;
     let pkce = Pkce::generate();
     let csrf = oauth::random_token(24);
     state
         .store
-        .create_oauth_state(&id, &csrf, &pkce.verifier, OAUTH_STATE_TTL_SECS)
+        .create_oauth_state(
+            &id,
+            &csrf,
+            &pkce.verifier,
+            redirect_uri,
+            OAUTH_STATE_TTL_SECS,
+        )
         .await?;
     let url = oauth::authorize_url(AuthorizeRequest {
         endpoint: &endpoints.authorization_endpoint,
         client_id: app.client_id,
-        redirect_uri: &state.vultr.oauth_redirect_uri,
+        redirect_uri,
         scope: &state.vultr.oauth_scope,
         state: &csrf,
         code_challenge: &pkce.challenge,
@@ -480,15 +519,20 @@ pub async fn oauth_callback(
     _: AuthUser,
     Json(cb): Json<OAuthCallback>,
 ) -> ApiResult<Json<ProviderView>> {
-    let (provider_id, verifier) =
-        state
-            .store
-            .take_oauth_state(&cb.state)
-            .await?
-            .ok_or_else(|| {
-                ApiError::BadRequest("login link expired or already used; start again".into())
-            })?;
+    let login = state
+        .store
+        .take_oauth_state(&cb.state)
+        .await?
+        .ok_or_else(|| {
+            ApiError::BadRequest("login link expired or already used; start again".into())
+        })?;
     let app = require_oauth_app(&state)?;
+    // Vultr wants the exact URL the authorize request used.
+    let redirect_uri = match login.redirect_uri.as_deref() {
+        Some(uri) => uri,
+        None => state.vultr.redirect_uris().next().unwrap_or_default(),
+    };
+    let provider_id = login.provider_id;
     let endpoints = state.oauth_endpoints(app.provider_id).await?;
     let tokens = oauth::exchange_code(
         &state.http,
@@ -498,8 +542,8 @@ pub async fn oauth_callback(
             secret: app.client_secret,
         },
         &cb.code,
-        &verifier,
-        &state.vultr.oauth_redirect_uri,
+        &login.code_verifier,
+        redirect_uri,
     )
     .await?;
     let expires_at = tokens

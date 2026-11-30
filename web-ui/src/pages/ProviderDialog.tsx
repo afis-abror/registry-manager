@@ -77,6 +77,8 @@ export function ProviderDialog({ open, onOpenChange, provider, onSaved }: Props)
   const keyRequired = method === "api_key" && (!editing || switching);
   const busy = save.isPending || start.isPending;
   const goesToConsent = method === "oauth2" && (!editing || switching);
+  // Vultr only sends the user back to a listed callback, so a login from an unlisted domain cannot finish.
+  const unlistedDomain = method === "oauth2" && oauth.data != null && oauth.data.redirect_uri == null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -127,7 +129,14 @@ export function ProviderDialog({ open, onOpenChange, provider, onSaved }: Props)
               <Input id="provider-orgs" value={orgs} onChange={(e) => setOrgs(e.target.value)} placeholder="my-org, other-org" autoComplete="off" />
             </Field>
           ) : null}
-          {method === "oauth2" ? (
+          {unlistedDomain ? (
+            <p role="alert" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
+              OAuth2 does not work on {window.location.host} yet. Add{" "}
+              <code className="break-all font-mono">{window.location.origin}/oauth/callback</code> to{" "}
+              <code className="font-mono">REGISTRY_VULTR__OAUTH_REDIRECT_URI</code> and to the Vultr application, or open this app from{" "}
+              {oauth.data?.redirect_uris.map((u) => new URL(u).host).join(" or ") || "a listed domain"}.
+            </p>
+          ) : method === "oauth2" ? (
             <p className="text-xs text-muted-foreground">
               {goesToConsent ? `You approve access on ${brand}, which sends you back to ` : "Callback URL: "}
               <code className="break-all font-mono text-foreground">{oauth.data?.redirect_uri ?? "this server"}</code>.
@@ -137,7 +146,7 @@ export function ProviderDialog({ open, onOpenChange, provider, onSaved }: Props)
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !info || !methodUsable}>
+            <Button type="submit" disabled={busy || !info || !methodUsable || (goesToConsent && unlistedDomain)}>
               {busy ? "Saving…" : goesToConsent ? `Continue to ${brand}` : editing ? "Save" : "Add provider"}
             </Button>
           </DialogFooter>

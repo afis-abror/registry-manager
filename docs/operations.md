@@ -28,11 +28,17 @@ that commit `v<version>`. The workflow refuses a tag that does not match.
 
 ### OAuth2 with Vultr
 
-`REGISTRY_VULTR__OAUTH_REDIRECT_URI` is
-`https://registry.ngstech.co.id/oauth/callback`, and the Vultr OAuth
-application needs that callback. The session token lives in the browser per
-origin, so start **Connect** with OAuth2 from `registry.ngstech.co.id`; API-key
-providers work from either host. For API keys, allow the cluster's egress
+`REGISTRY_VULTR__OAUTH_REDIRECT_URI` lists one callback per host, separated
+by commas:
+
+```
+https://registry.afis.me/oauth/callback,https://registry.ngstech.co.id/oauth/callback
+```
+
+The Vultr OAuth application needs the same two callback URLs. A login uses
+the callback on the host the browser is on (from the request's `Origin`), so
+**Connect** works from either host. A host missing from the list gets a
+warning in the add provider dialog instead of a failed round trip. For API keys, allow the cluster's egress
 address in the Vultr portal (*Account → API*).
 
 ### Secrets

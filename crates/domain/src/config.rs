@@ -125,8 +125,9 @@ pub struct VultrConfig {
     /// OIDC provider the application is linked to (`oidc_provider_id`).
     #[serde(default)]
     pub oauth_provider_id: String,
-    /// Redirect URI registered on the Vultr OAuth application. Points at the
-    /// SPA's `/oauth/callback` route.
+    /// Callback URLs registered on the Vultr OAuth application, separated by
+    /// commas, one per domain the UI is served from. Each points at the SPA's
+    /// `/oauth/callback` route; a login uses the one on the browser's domain.
     #[serde(default = "default_redirect_uri")]
     pub oauth_redirect_uri: String,
     /// Space-separated scopes; omitted from the request when empty.
@@ -188,6 +189,35 @@ impl VultrConfig {
                 provider_id,
             },
         )
+    }
+}
+
+impl VultrConfig {
+    /// Every configured callback URL, in order.
+    pub fn redirect_uris(&self) -> impl Iterator<Item = &str> {
+        self.oauth_redirect_uri
+            .split([',', ' ', '\n', '\t'])
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+    }
+
+    /// The callback URL for a browser on `origin` (`scheme://host[:port]`, as
+    /// in the `Origin` header). Without an origin, the only configured URL
+    /// when there is exactly one. `None` when no configured URL matches, so a
+    /// login never sends the user to a domain they did not start from.
+    pub fn redirect_uri_for(&self, origin: Option<&str>) -> Option<&str> {
+        match origin.map(|o| o.trim().trim_end_matches('/')) {
+            Some(origin) if !origin.is_empty() => self.redirect_uris().find(|uri| {
+                uri.get(..origin.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(origin))
+                    && uri[origin.len()..].starts_with('/')
+            }),
+            _ => {
+                let mut all = self.redirect_uris();
+                let first = all.next();
+                all.next().is_none().then_some(first).flatten()
+            }
+        }
     }
 }
 
@@ -275,6 +305,35 @@ mod tests {
             assert_eq!(app.client_id, "prefixed");
             Ok(())
         });
+    }
+
+    #[test]
+    fn the_callback_follows_the_browser_domain() {
+        let vultr = VultrConfig {
+            oauth_redirect_uri:
+                "https://a.example.com/oauth/callback, https://b.example.org:8443/oauth/callback"
+                    .into(),
+            ..VultrConfig::default()
+        };
+        assert_eq!(
+            vultr.redirect_uri_for(Some("https://b.example.org:8443")),
+            Some("https://b.example.org:8443/oauth/callback")
+        );
+        assert_eq!(
+            vultr.redirect_uri_for(Some("HTTPS://A.example.com/")),
+            Some("https://a.example.com/oauth/callback")
+        );
+        // A prefix of the host is not the same origin.
+        assert_eq!(vultr.redirect_uri_for(Some("https://a.example.co")), None);
+        assert_eq!(vultr.redirect_uri_for(Some("https://evil.example")), None);
+        // Two choices and no origin: refuse to guess.
+        assert_eq!(vultr.redirect_uri_for(None), None);
+
+        let single = VultrConfig::default();
+        assert_eq!(
+            single.redirect_uri_for(None),
+            Some("http://localhost:8080/oauth/callback")
+        );
     }
 
     #[test]
