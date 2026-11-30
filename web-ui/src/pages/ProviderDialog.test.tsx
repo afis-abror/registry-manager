@@ -1,0 +1,109 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
+import { redirectTo } from "../lib/redirect";
+import { renderRoute } from "../test/utils";
+import { ProviderDialog } from "./ProviderDialog";
+
+vi.mock("../lib/redirect", () => ({ redirectTo: vi.fn() }));
+
+function oauthConfig(enabled: boolean) {
+  vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+    if (url === "/api/provider-kinds")
+      return {
+        data: [
+          {
+            kind: "vultr",
+            label: "Vultr Container Registry",
+            short_name: "Vultr",
+            secret_label: "API key",
+            account_label: null,
+            takes_namespaces: false,
+            auth_methods: [
+              { method: "api_key", available: true },
+              { method: "oauth2", available: enabled },
+            ],
+          },
+          {
+            kind: "docker_hub",
+            label: "Docker Hub",
+            short_name: "Docker Hub",
+            secret_label: "Personal access token",
+            account_label: "Docker ID",
+            takes_namespaces: true,
+            auth_methods: [{ method: "api_key", available: true }],
+          },
+        ],
+      };
+    if (url === "/api/oauth/config") return { data: { enabled, redirect_uri: "http://10.8.0.3:8080/oauth/callback" } };
+    if (url === "/api/providers") return { data: [] };
+    throw new Error(`unexpected GET ${url}`);
+  });
+}
+
+describe("ProviderDialog", () => {
+  it("adds an OAuth2 provider with only a name and goes straight to Vultr", async () => {
+    oauthConfig(true);
+    const post = vi.spyOn(api, "post").mockImplementation(async (url: string) => {
+      if (url === "/api/providers") return { data: { id: "p1", auth_method: "oauth2", connected: false } };
+      if (url === "/api/providers/p1/oauth/start") return { data: { authorize_url: "https://vultr.example/authorize" } };
+      throw new Error(`unexpected POST ${url}`);
+    });
+    renderRoute(<ProviderDialog open onOpenChange={() => {}} />);
+
+    await userEvent.click(await screen.findByRole("radio", { name: "OAuth2" }));
+    expect(screen.queryByLabelText(/Client/)).not.toBeInTheDocument();
+    expect(await screen.findByText("http://10.8.0.3:8080/oauth/callback")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Continue to Vultr" }));
+
+    await waitFor(() => expect(redirectTo).toHaveBeenCalledWith("https://vultr.example/authorize"));
+    expect(post).toHaveBeenCalledWith("/api/providers", { name: "Vultr", kind: "vultr", auth_method: "oauth2" });
+  });
+
+  it("disables OAuth2 when the server has no client", async () => {
+    oauthConfig(false);
+    renderRoute(<ProviderDialog open onOpenChange={() => {}} />);
+    const oauth = await screen.findByRole("radio", { name: "OAuth2" });
+    await waitFor(() => expect(oauth).toBeDisabled());
+    expect(oauth).toHaveAttribute("title", "Not configured on this server");
+    expect(screen.getByRole("radio", { name: "API key" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("names a new provider after the chosen kind until the user types one", async () => {
+    oauthConfig(true);
+    renderRoute(<ProviderDialog open onOpenChange={() => {}} />);
+    const kind = await screen.findByRole("combobox", { name: /Provider/ });
+    await waitFor(() => expect(kind).toHaveTextContent("Vultr Container Registry"));
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("Vultr"));
+  });
+
+  it("adds Docker Hub with a Docker ID, a token, and organizations", async () => {
+    oauthConfig(false);
+    const post = vi.spyOn(api, "post").mockResolvedValue({ data: { id: "p2", auth_method: "api_key", connected: true } });
+    renderRoute(<ProviderDialog open onOpenChange={() => {}} />);
+
+    const kind = await screen.findByRole("combobox", { name: /Provider/ });
+    await waitFor(() => expect(kind).toHaveTextContent("Vultr Container Registry"));
+    await userEvent.click(kind);
+    await userEvent.click(await screen.findByRole("option", { name: /Docker Hub/ }));
+
+    expect(screen.queryByRole("radiogroup", { name: "Authentication" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Docker Hub");
+    await userEvent.type(screen.getByLabelText("Docker ID"), "me");
+    await userEvent.type(screen.getByLabelText("Personal access token"), "dckr_pat_x");
+    await userEvent.type(screen.getByLabelText("Organizations"), "my-org, other");
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/providers", {
+        name: "Docker Hub",
+        kind: "docker_hub",
+        auth_method: "api_key",
+        api_key: "dckr_pat_x",
+        account: "me",
+        namespaces: ["my-org", "other"],
+      }),
+    );
+  });
+});

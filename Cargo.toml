@@ -1,0 +1,97 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/registry",
+    "crates/vultr",
+    "crates/dockerhub",
+    "crates/storage",
+    "crates/api",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.9001"
+edition = "2021"
+license = "MIT"
+authors = ["afis"]
+rust-version = "1.90"
+
+[workspace.dependencies]
+tokio = { version = "1.47", features = ["full"] }
+async-trait = "0.1"
+
+axum = { version = "0.8", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+url = "2.5"
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+sea-orm = { version = "1.1", features = [
+    "sqlx-postgres",
+    "runtime-tokio-rustls",
+    "with-json",
+    "with-uuid",
+    "with-chrono",
+    "macros",
+] }
+sea-orm-migration = { version = "1.1", features = [
+    "sqlx-postgres",
+    "runtime-tokio-rustls",
+] }
+
+jsonwebtoken = "9.3"
+argon2 = "0.5"
+aes-gcm = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+
+figment = { version = "0.10", features = ["env", "toml"] }
+
+uuid = { version = "1.18", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+wiremock = "0.6"
+
+domain = { path = "crates/domain" }
+registry = { path = "crates/registry" }
+vultr = { path = "crates/vultr" }
+dockerhub = { path = "crates/dockerhub" }
+storage = { path = "crates/storage" }
+api = { path = "crates/api" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Workspace-wide lints (rust-skills: lint-workspace-lints). Each crate opts in
+# with `[lints] workspace = true`.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"

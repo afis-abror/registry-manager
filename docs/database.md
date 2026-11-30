@@ -1,0 +1,118 @@
+# Database
+
+PostgreSQL schema of Registry Manager. Migrations live in
+`crates/storage/src/migration/` and run on every server start. Any change to
+the schema updates this file in the same commit (see `AGENTS.md`).
+
+Timestamps named `*_at` are epoch **milliseconds** unless the column says
+seconds. Every `*_enc` column holds an AES-256-GCM ciphertext written by
+`storage::SecretBox` as `v1:<base64(nonce || ciphertext)>`, keyed by
+`REGISTRY_SECRET_KEY`. The AAD is `<table>.<field>:<row key>`, so a value
+copied to another row or column does not decrypt.
+
+## `users`
+
+People who sign in to the UI. An empty table is seeded with `admin` / `admin`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `TEXT` PK | UUID |
+| `username` | `TEXT` NOT NULL UNIQUE | login name |
+| `password_hash` | `TEXT` NOT NULL | argon2 PHC string |
+| `role` | `TEXT` NOT NULL | `admin` or `user` (CHECK `users_role_check`) |
+| `created_at` | `BIGINT` NOT NULL | epoch ms |
+
+## `providers`
+
+One account at a registry service.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `TEXT` PK | UUID |
+| `name` | `TEXT` NOT NULL | display name |
+| `kind` | `TEXT` NOT NULL | `vultr` or `docker_hub` (CHECK `providers_kind_check`) |
+| `auth_method` | `TEXT` NOT NULL | `api_key` or `oauth2` (CHECK) |
+| `api_key_enc` | `TEXT` | encrypted API key; AAD `providers.api_key:<id>`; set only for `api_key` |
+| `api_key_hint` | `TEXT` | last four characters of the API key, shown in the UI |
+| `account` | `TEXT` | account the API key belongs to (Docker Hub Docker ID); null for `vultr`; not secret |
+| `namespaces` | `TEXT` NOT NULL DEFAULT `''` | extra namespaces (Docker Hub organizations) to browse, comma-separated, lowercase |
+| `access_token_enc` | `TEXT` | encrypted OAuth2 access token; AAD `providers.access_token:<id>`; null until the login finishes |
+| `refresh_token_enc` | `TEXT` | encrypted OAuth2 refresh token; AAD `providers.refresh_token:<id>` |
+| `token_expires_at` | `BIGINT` | access token expiry in epoch **seconds** |
+| `created_at` | `BIGINT` NOT NULL | epoch ms |
+| `updated_at` | `BIGINT` NOT NULL | epoch ms |
+
+The OAuth2 application (client id, client secret, OIDC provider id) is server
+configuration (`VULTR_CLIENT_ID`, `VULTR_CLIENT_SECRET`, `VULTR_OIDC_PROVIDER`
+in `.env`, or `REGISTRY_VULTR__OAUTH_*`), not a column:
+every `oauth2` provider logs in through the same Vultr application.
+`refresh_token_enc` is replaced on every refresh, because Vultr rotates
+refresh tokens.
+Switching a provider's credentials clears the token columns.
+
+## `grants`
+
+What a `user` may do. Admins need no rows. A user with no rows sees nothing.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `TEXT` PK | UUID |
+| `user_id` | `TEXT` NOT NULL | FK `users(id)` ON DELETE CASCADE |
+| `provider_id` | `TEXT` NOT NULL | FK `providers(id)` ON DELETE CASCADE |
+| `registry_id` | `TEXT` | the provider's registry id (Vultr UUID, Docker Hub namespace); null covers every registry, including later ones |
+| `can_read` | `BOOLEAN` NOT NULL | list and view; always true when `can_write` or `can_delete` is |
+| `can_write` | `BOOLEAN` NOT NULL | create and change: descriptions, robots, retention, docker logins, new registries (provider-wide rows only) |
+| `can_delete` | `BOOLEAN` NOT NULL | delete images, registries, robots, rules; real retention runs |
+| `created_at` | `BIGINT` NOT NULL | epoch ms |
+
+Unique index `ux_grants_scope` on `(user_id, provider_id, COALESCE(registry_id, ''))`:
+one row per scope. Saving a user's access replaces all of their rows in one
+transaction.
+
+## `oauth_states`
+
+OAuth2 logins in progress. A row is deleted when its callback arrives
+(single use) and expired rows are purged whenever a new login starts.
+
+| Column | Type | Notes |
+|---|---|---|
+| `state` | `TEXT` PK | random CSRF state sent in the authorize URL |
+| `provider_id` | `TEXT` NOT NULL | FK `providers(id)` ON DELETE CASCADE |
+| `code_verifier_enc` | `TEXT` NOT NULL | encrypted PKCE verifier; AAD `oauth_states.code_verifier:<state>` |
+| `expires_at` | `BIGINT` NOT NULL | epoch **seconds**; ten minutes after start |
+
+Index `ix_oauth_states_expires_at` on `expires_at`.
+
+## References and deletes
+
+| From | To | On delete |
+|---|---|---|
+| `oauth_states.provider_id` | `providers.id` | CASCADE |
+| `grants.user_id` | `users.id` | CASCADE |
+| `grants.provider_id` | `providers.id` | CASCADE |
+
+## Migrations
+
+| Id | What |
+|---|---|
+| `m0001_initial` | `users`, `providers`, `oauth_states` |
+| `m0002_oauth_client_from_config` | drops `providers.oauth_client_id`, `providers.oauth_client_secret_enc`, and `ck_providers_oauth_client` |
+| `m0003_docker_hub` | allows `kind = 'docker_hub'`; adds `providers.account` and `providers.namespaces` |
+| `m0004_user_grants` | renames role `viewer` to `user` (existing viewers get no grants); adds `grants` |
+
+## Checking this document against a database
+
+```sql
+SELECT table_name, column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name IN ('users', 'providers', 'grants', 'oauth_states')
+ORDER BY table_name, ordinal_position;
+
+SELECT conname, pg_get_constraintdef(oid)
+FROM pg_constraint
+WHERE conrelid IN ('users'::regclass, 'providers'::regclass, 'grants'::regclass, 'oauth_states'::regclass);
+
+SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'grants';
+
+SELECT version FROM seaql_migrations ORDER BY version;
+```

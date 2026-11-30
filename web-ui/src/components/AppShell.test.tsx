@@ -1,0 +1,33 @@
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
+import { useAuth } from "../store/auth";
+import { renderRoute } from "../test/utils";
+import { AppShell } from "./AppShell";
+
+function mockApi() {
+  vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+    if (url === "/health") return { data: { status: "ok", version: "0.1.9001" } };
+    if (url === "/api/providers") return { data: [{ id: "p1", name: "Vultr", connected: true }] };
+    throw new Error(`unexpected GET ${url}`);
+  });
+}
+
+describe("AppShell", () => {
+  it("keeps the account in the header and only versions in the sidebar footer", async () => {
+    mockApi();
+    renderRoute(<AppShell />, { path: "/providers", url: "/providers" });
+
+    expect(await screen.findByText(/^v0\.1\.9001 · web v/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Vultr" })).toHaveAttribute("href", "/providers/p1");
+    expect(screen.queryByRole("menuitem", { name: /Log out/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Account menu for admin" }));
+    expect(await screen.findByRole("menuitem", { name: /Change password/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: /Log out/ }));
+
+    expect(await screen.findByText("navigated away")).toBeInTheDocument();
+    expect(useAuth.getState().token).toBeNull();
+  });
+});

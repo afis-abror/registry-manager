@@ -1,0 +1,30 @@
+# Rust
+/target
+**/*.rs.bk
+rustc-ice-*.txt
+
+# Environment and agent secrets (see AGENTS.md)
+.env
+.env.local
+*.local
+.auth
+.secret
+
+# Node / frontend
+web-ui/node_modules
+web-ui/dist
+web-ui/.vite
+npm-debug.log*
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+*.log
+
+# Local agent tooling (not part of the project)
+.agents/
+.kiro/
+/HANDOFF.md

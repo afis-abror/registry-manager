@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: registry-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: registry
+      POSTGRES_PASSWORD: registry
+      POSTGRES_DB: registry
+    volumes:
+      - registry-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U registry -d registry"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: registry-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      RUST_LOG: info
+      REGISTRY_DATABASE__URL: postgres://registry:registry@postgres:5432/registry
+      REGISTRY_JWT__SECRET: ${REGISTRY_JWT__SECRET:-change-me-local-only}
+      # Local-only default key; set your own with `openssl rand -base64 32`.
+      REGISTRY_SECRET_KEY: ${REGISTRY_SECRET_KEY:-bG9jYWwtZGV2LW9ubHktMzItYnl0ZS1rZXktISEhISE=}
+      REGISTRY_VULTR__OAUTH_REDIRECT_URI: ${REGISTRY_VULTR__OAUTH_REDIRECT_URI:-http://localhost:8080/oauth/callback}
+      # Vultr OAuth2 application, from .env. Unset leaves only API keys.
+      VULTR_CLIENT_ID: ${VULTR_CLIENT_ID:-}
+      VULTR_CLIENT_SECRET: ${VULTR_CLIENT_SECRET:-}
+      VULTR_OIDC_PROVIDER: ${VULTR_OIDC_PROVIDER:-}
+    ports:
+      - "8080:8080"
+
+volumes:
+  registry-pgdata:

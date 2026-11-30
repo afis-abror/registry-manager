@@ -1,0 +1,11 @@
+# Keep the build context lean, but let through the prebuilt artifacts the
+# scratch Dockerfile copies: the staged static binary and the built SPA.
+target/*
+!target/registry-manager
+web-ui/node_modules
+.git
+.env
+.auth
+*.log
+.agents
+.kiro
