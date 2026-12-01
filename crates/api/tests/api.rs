@@ -1076,3 +1076,92 @@ async fn the_audit_trail_records_logins_changes_and_refusals() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+/// A login through `app` from TCP peer `peer`, with extra headers.
+async fn login_from(
+    app: &Router,
+    peer: &str,
+    headers: &[(&str, &str)],
+    username: &str,
+    password: &str,
+) -> StatusCode {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/auth/login")
+        .header("content-type", "application/json");
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    let mut req = req
+        .body(Body::from(
+            json!({ "username": username, "password": password }).to_string(),
+        ))
+        .unwrap();
+    let peer: std::net::SocketAddr = peer.parse().unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(peer));
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn the_audit_trail_names_the_client_behind_a_trusted_proxy() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = Store::connect(&url, 4, SecretBox::from_base64(KEY).unwrap())
+        .await
+        .unwrap();
+    let name = format!("proxied-{}", uuid::Uuid::new_v4());
+    store
+        .create_user(&name, "proxied-pass", UserRole::User)
+        .await
+        .unwrap();
+    let proxies = api::TrustedProxies::parse("192.168.0.0/16").unwrap();
+    let state = AppState::new(store, "jwt-secret", 3600, VultrConfig::default(), None)
+        .unwrap()
+        .with_trusted_proxies(proxies);
+    let app = api::router(state);
+    let admin = login(&app, "admin", "admin").await;
+
+    // Through the gateway pod: its X-Real-IP is the client.
+    let status = login_from(
+        &app,
+        "192.168.1.112:40000",
+        &[("x-real-ip", "198.51.100.4")],
+        &name,
+        "proxied-pass",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // Straight to the server with a forged header: the peer is recorded.
+    let status = login_from(
+        &app,
+        "203.0.113.9:40000",
+        &[("x-real-ip", "198.51.100.66")],
+        &name,
+        "wrong",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, page) = send(
+        &app,
+        "GET",
+        &format!("/api/audit?user={name}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let seen: Vec<(&str, &str)> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["outcome"].as_str().unwrap(), e["ip"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        seen,
+        [("failure", "203.0.113.9"), ("success", "198.51.100.4")],
+        "newest first"
+    );
+}

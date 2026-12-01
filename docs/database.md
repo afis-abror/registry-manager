@@ -113,7 +113,7 @@ start and once a day.
 | `target` | `TEXT` | image, `image@digest`, robot, `rule <id>`, or a user's name |
 | `detail` | `JSONB` | extra facts from the handler, such as `dry_run` or a user's new role; never a password, key, token or docker credential |
 | `error` | `TEXT` | the API error message when it did not succeed |
-| `ip` | `TEXT` | `X-Real-IP`, else the first `X-Forwarded-For` hop, else the peer address |
+| `ip` | `TEXT` | From a trusted proxy (loopback or `REGISTRY_SERVER__TRUSTED_PROXIES`): `X-Real-IP`, else the right-most `X-Forwarded-For` hop that is not a proxy. From any other peer: the peer address |
 | `user_agent` | `TEXT` | the client's `User-Agent` |
 
 Text columns are cut to 512 characters. Indexes `ix_audit_log_created` on

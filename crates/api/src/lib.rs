@@ -8,6 +8,7 @@
 mod audit;
 pub mod auth;
 mod authorize;
+pub mod client_ip;
 mod connect;
 pub mod error;
 mod newest;
@@ -16,6 +17,7 @@ mod registries;
 pub mod state;
 mod users;
 
+pub use client_ip::TrustedProxies;
 pub use error::{ApiError, ApiResult};
 pub use state::AppState;
 

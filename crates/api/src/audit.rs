@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::auth::{AuthUser, Claims};
 use crate::error::ApiResult;
 use crate::state::AppState;
+use crate::TrustedProxies;
 
 const REG: &str = "/api/providers/{pid}/registries/{rid}";
 
@@ -89,43 +90,30 @@ pub(crate) fn action(method: &Method, path: &str) -> String {
     name.to_owned()
 }
 
-/// Where a request came from. Proxy headers are read only when the request
-/// came from a trusted proxy (the loopback/ingress peer), so a client that
-/// reaches the server directly cannot forge the IP on its audit entries.
+/// Where a request came from: the client address (see [`crate::client_ip`])
+/// and the user agent.
 pub(crate) fn client(
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
+    proxies: &TrustedProxies,
 ) -> (Option<String>, Option<String>) {
-    let header = |name: &str| {
-        headers
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-    };
-    let trusted = peer.is_some_and(|p| p.ip().is_loopback());
-    let ip = if trusted {
-        header("x-real-ip")
-            .or_else(|| {
-                header("x-forwarded-for")
-                    .and_then(|v| v.split(',').next())
-                    .map(str::trim)
-            })
-            .map(str::to_owned)
-            .or_else(|| peer.map(|p| p.ip().to_string()))
-    } else {
-        peer.map(|p| p.ip().to_string())
-    };
-    (ip, header("user-agent").map(str::to_owned))
+    let ip = proxies.client_ip(headers, peer).map(|ip| ip.to_string());
+    let user_agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned);
+    (ip, user_agent)
 }
 
 /// A fresh entry for a request, before its outcome is known.
-pub(crate) fn entry(action: String, parts: &Parts) -> AuditEntry {
+pub(crate) fn entry(action: String, parts: &Parts, proxies: &TrustedProxies) -> AuditEntry {
     let peer = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0);
-    let (ip, user_agent) = client(&parts.headers, peer);
+    let (ip, user_agent) = client(&parts.headers, peer, proxies);
     AuditEntry {
         id: uuid::Uuid::new_v4().to_string(),
         at: chrono::Utc::now().timestamp_millis(),
@@ -156,7 +144,7 @@ pub(crate) async fn begin(
     claims: &Claims,
     param: impl Fn(&str) -> String,
 ) -> AuditEntry {
-    let mut e = entry(action(&parts.method, path), parts);
+    let mut e = entry(action(&parts.method, path), parts, &state.trusted_proxies);
     e.user_id = Some(claims.sub.clone());
     e.username = Some(claims.username.clone());
     let present = |name: &str| Some(param(name)).filter(|v| !v.is_empty());
@@ -372,28 +360,22 @@ mod tests {
     }
 
     #[test]
-    fn proxy_headers_are_trusted_only_from_a_loopback_peer() {
-        let peer: SocketAddr = "10.0.0.9:5000".parse().unwrap();
-        let loopback: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    fn the_entry_takes_the_proxy_client_address_and_agent() {
+        let proxies = TrustedProxies::parse("192.168.0.0/16").unwrap();
         let mut h = HeaderMap::new();
         h.insert("x-real-ip", "198.51.100.4".parse().unwrap());
-        // Direct peer: headers ignored.
-        assert_eq!(client(&h, Some(peer)).0.as_deref(), Some("10.0.0.9"));
-        // Loopback peer (the ingress): headers win.
+        h.insert("user-agent", "Mozilla/5.0".parse().unwrap());
+        let envoy: SocketAddr = "192.168.1.112:5000".parse().unwrap();
+        let direct: SocketAddr = "203.0.113.9:5000".parse().unwrap();
         assert_eq!(
-            client(&h, Some(loopback)).0.as_deref(),
-            Some("198.51.100.4")
+            client(&h, Some(envoy), &proxies),
+            (Some("198.51.100.4".into()), Some("Mozilla/5.0".into()))
         );
-        h.clear();
-        h.insert("x-forwarded-for", "203.0.113.7, 10.0.0.2".parse().unwrap());
-        assert_eq!(client(&h, Some(loopback)).0.as_deref(), Some("203.0.113.7"));
-        // No header from the ingress: fall back to the peer.
         assert_eq!(
-            client(&HeaderMap::new(), Some(loopback)).0.as_deref(),
-            Some("127.0.0.1")
+            client(&h, Some(direct), &proxies).0.as_deref(),
+            Some("203.0.113.9")
         );
-        // No peer, no headers: no IP.
-        assert_eq!(client(&HeaderMap::new(), None).0, None);
+        assert_eq!(client(&HeaderMap::new(), None, &proxies), (None, None));
     }
 
     #[test]

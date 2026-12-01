@@ -179,6 +179,28 @@ git diff --cached --name-only --diff-filter=ACM | xargs -r \
 Fix what it reports, or record a false positive with an inline `nosemgrep`
 comment and a one-line reason.
 
+## Client IP behind a proxy is not an audit finding
+
+The server runs behind a reverse proxy (Envoy Gateway in the cluster, nginx or
+the dev proxy locally). Its TCP peer is always that proxy, never the browser,
+so `X-Real-IP` / `X-Forwarded-For` are the only source of the client address
+on the audit trail. `crates/api/src/client_ip.rs` reads them **only** when the
+peer is loopback or inside `REGISTRY_SERVER__TRUSTED_PROXIES`; any other peer
+is recorded as itself. Keep it that way:
+
+- Do not report "audit IP comes from a spoofable header" as a finding, and do
+  not narrow the trust back to loopback only. Commit `3bed853` did that, and
+  every entry in the cluster showed the gateway pod (`192.168.1.112`) instead
+  of the user.
+- A client cannot forge its address: a request that does not come from a
+  trusted peer has its headers ignored, and the proxy overwrites `X-Real-IP`
+  with the address it saw. `X-Forwarded-For` is read from the right, so hops
+  a client adds on the left are skipped.
+- What is trusted is configuration, not code. In the cluster it is the pod
+  CIDR (`192.168.0.0/16`). A real finding would be a trusted range that holds
+  something other than proxies, or a route to the server that bypasses the
+  proxy from inside that range.
+
 ## MANDATORY: database changes update `docs/database.md`
 
 Any commit that changes the schema (a migration in

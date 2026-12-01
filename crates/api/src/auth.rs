@@ -152,7 +152,7 @@ pub async fn login(
     parts: Parts,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
-    let mut trail = audit::entry("login".into(), &parts);
+    let mut trail = audit::entry("login".into(), &parts, &state.trusted_proxies);
     let name = req.username.trim();
     trail.username = Some(name.to_owned());
     // Throttle before any work: a locked-out username costs no Argon2 run.

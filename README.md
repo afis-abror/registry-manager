@@ -236,6 +236,16 @@ as `denied`. Browsing is not. Admins read it under **Audit log**; entries
 older than `REGISTRY_AUDIT__RETENTION_DAYS` (default 365) are deleted daily.
 The table is described in [docs/database.md](docs/database.md#audit_log).
 
+**Client address behind a proxy.** The TCP peer is the reverse proxy, so the
+address comes from its `X-Real-IP`, else the right-most `X-Forwarded-For` hop
+that is not a proxy. Those headers are read only when the peer is loopback or
+inside `REGISTRY_SERVER__TRUSTED_PROXIES` (IP addresses or CIDRs, comma
+separated; empty by default). Any other peer is recorded as itself, headers
+ignored. In the cluster deployment the value is the pod CIDR the gateway pods
+run in (`192.168.0.0/16`); without it every entry shows the gateway pod's IP.
+An invalid entry stops the server at start. Why this is safe:
+[AGENTS.md](AGENTS.md#client-ip-behind-a-proxy-is-not-an-audit-finding).
+
 List endpoints take `per_page` and `cursor` and return
 `{ items, total, next_cursor, prev_cursor }`.
 
@@ -314,3 +324,4 @@ Rules for AI agents working on this repo are in [`AGENTS.md`](AGENTS.md).
 | zot provider (search extension, falls back to the OCI calls) | Done |
 | Local zot and `registry:2` for development (`--profile dev`) | Done |
 | Audit log: sign-ins, sign-outs and every change, refused ones included; admin page | Done |
+| Audit log client address from trusted proxies (`REGISTRY_SERVER__TRUSTED_PROXIES`) | Done |

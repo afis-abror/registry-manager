@@ -36,6 +36,8 @@ pub struct AppState {
     pub login_throttle: Arc<crate::auth::LoginThrottle>,
     /// Tokens and manifest details for self-hosted (OCI, zot) registries.
     pub oci_cache: Arc<oci::OciCache>,
+    /// Proxies whose headers name the client on the audit trail.
+    pub trusted_proxies: Arc<crate::TrustedProxies>,
 }
 
 impl AppState {
@@ -69,7 +71,15 @@ impl AppState {
             dockerhub_tokens: Arc::default(),
             login_throttle: Arc::default(),
             oci_cache: Arc::default(),
+            trusted_proxies: Arc::default(),
         })
+    }
+
+    /// Believe the client address headers set by these proxies.
+    #[must_use]
+    pub fn with_trusted_proxies(mut self, proxies: crate::TrustedProxies) -> Self {
+        self.trusted_proxies = Arc::new(proxies);
+        self
     }
 
     /// Point Docker Hub calls at another base (configuration or a test mock).

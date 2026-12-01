@@ -14,6 +14,10 @@ async fn main() -> anyhow::Result<()> {
     reject_sample_secrets(&config)?;
     tracing::info!(%VERSION, "registry-manager starting");
 
+    let proxies = api::TrustedProxies::parse(&config.server.trusted_proxies)
+        .context("REGISTRY_SERVER__TRUSTED_PROXIES")?;
+    tracing::info!(trusted_proxies = ?proxies.nets(), "client address headers believed from loopback and these ranges");
+
     let secrets = SecretBox::from_base64(&config.secret_key)?;
     tracing::info!(url = %redact(&config.database.url), "connecting to database");
     let store = Store::connect(
@@ -36,7 +40,8 @@ async fn main() -> anyhow::Result<()> {
         config.web_dir.clone(),
     )
     .context("http client init failed")?
-    .with_dockerhub_base(&config.dockerhub.api_base);
+    .with_dockerhub_base(&config.dockerhub.api_base)
+    .with_trusted_proxies(proxies);
 
     let addr = format!("{}:{}", config.server.host, config.server.port);
     let listener = tokio::net::TcpListener::bind(&addr)

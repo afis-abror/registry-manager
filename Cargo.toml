@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.9005"
+version = "0.1.9006"
 edition = "2021"
 license = "MIT"
 authors = ["afis"]
@@ -27,6 +27,7 @@ tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 url = "2.5"
+ipnet = "2.12"
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

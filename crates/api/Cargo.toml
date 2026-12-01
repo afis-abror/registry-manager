@@ -25,6 +25,7 @@ jsonwebtoken = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 base64 = { workspace = true }
+ipnet = { workspace = true }
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }

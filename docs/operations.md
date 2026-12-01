@@ -12,8 +12,11 @@ its own origin.
 | server | `server` | `afisme/registry-manager:vX.Y.Z` | a `v*` tag, `.github/workflows/server.yml` |
 | web | `web` | `afisme/registry-manager-web:sha-<commit>` | a push to `main` touching `web-ui/`, `.github/workflows/web.yml` |
 
-The ingress sends `/api/`, `/auth/` and `/health` to `server` and everything
-else to `web`. The web image is nginx serving `web-ui/dist` with a fallback to
+The gateway (Envoy Gateway, HTTPRoute `registry-manager`) sends `/api`, `/auth`
+and `/health` to `server` and everything else to `web`, and sets `X-Real-IP`
+to the client address. `server` believes it because
+`REGISTRY_SERVER__TRUSTED_PROXIES=192.168.0.0/16` (the pod CIDR) is set on the
+Deployment; without it the audit log shows the gateway pod's IP. The web image is nginx serving `web-ui/dist` with a fallback to
 `index.html` for client routes, `/assets/` cached as immutable, and the
 security headers and CSP the server does not set (`web-ui/nginx.conf`). The CSP
 allows the inline theme script in `index.html` by its hash; `web.yml` fails
