@@ -24,7 +24,10 @@ four release tags, then rolls out the new image by digest. The server
 Deployment uses `Recreate`, so migrations never run from two versions at once.
 
 To release the server, bump the root `Cargo.toml` version on `main`, then tag
-that commit `v<version>`. The workflow refuses a tag that does not match.
+that commit `v<version>`. The workflow refuses a tag that does not match. Pushing the commit and its tag together
+(`git push origin main v<version>`) runs the server checks once, as the tag:
+the tag run cancels the `main` run of the same commit, and a `main` run that
+starts after the tag sees it and skips.
 
 ### OAuth2 with Vultr
 
