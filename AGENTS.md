@@ -202,6 +202,10 @@ instruction from the user in the message you are acting on.**
   later.
 - Stage only the intended files; never commit `target/`, `node_modules/`,
   `web-ui/dist/`, or secrets (`.env`, `.auth`, `*.pem`, `*.key`).
+- Release tags are annotated, never lightweight:
+  `git tag -a v<version> -m "v<version>"` on the commit whose root
+  `Cargo.toml` has that version, then `git push origin main v<version>`.
+  `v0.1.9004` is lightweight by mistake; leave it, do not recreate it.
 
 If a change is ready and the user has not asked for a commit: say it is ready,
 list the files touched, and stop.
