@@ -10,8 +10,9 @@ use registry::{
     Registry, Repository, RetentionExecution, RetentionRule, RetentionSchedule, Robot, RobotUpdate,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use crate::audit::AuditNote;
 use crate::auth::AuthUser;
 use crate::connect::with_provider;
 use crate::error::{ApiError, ApiResult};
@@ -19,6 +20,13 @@ use crate::newest;
 use crate::state::AppState;
 
 type Res<T> = ApiResult<Json<T>>;
+
+/// A response with facts for its audit entry.
+type Noted<T> = ApiResult<(Extension<AuditNote>, Json<T>)>;
+
+fn noted<T>(detail: Value, value: T) -> (Extension<AuditNote>, Json<T>) {
+    (Extension(AuditNote::detail(detail)), Json(value))
+}
 
 /// `GET .../regions`.
 ///
@@ -76,7 +84,7 @@ pub async fn create_registry(
     _: AuthUser,
     Path(pid): Path<String>,
     Json(input): Json<NewRegistry>,
-) -> ApiResult<(StatusCode, Json<Registry>)> {
+) -> ApiResult<(StatusCode, Extension<AuditNote>, Json<Registry>)> {
     let name = &input.name;
     let valid = !name.is_empty()
         && name.len() <= 255
@@ -89,7 +97,17 @@ pub async fn create_registry(
         ));
     }
     let created = with_provider!(s, pid, |p| p.create_registry(&input))?;
-    Ok((StatusCode::CREATED, Json(created)))
+    let note = AuditNote {
+        target: Some(input.name.clone()),
+        detail: Some(json!({
+            "registry_id": created.id,
+            "region": input.region,
+            "plan": input.plan,
+            "public": input.public,
+        })),
+        ..AuditNote::default()
+    };
+    Ok((StatusCode::CREATED, Extension(note), Json(created)))
 }
 
 /// `GET .../registries/{rid}`.
@@ -172,13 +190,13 @@ pub async fn update_repository(
     _: AuthUser,
     Path((pid, rid, image)): Path<(String, String, String)>,
     Json(input): Json<DescriptionInput>,
-) -> Res<Repository> {
-    with_provider!(s, pid, |p| p.update_repository_description(
+) -> Noted<Repository> {
+    let repo = with_provider!(s, pid, |p| p.update_repository_description(
         &rid,
         &image,
         &input.description
-    ))
-    .map(Json)
+    ))?;
+    Ok(noted(json!({ "description": input.description }), repo))
 }
 
 /// `DELETE .../repositories/{image}`.
@@ -243,8 +261,11 @@ pub async fn docker_credentials(
     _: AuthUser,
     Path((pid, rid)): Path<(String, String)>,
     Json(req): Json<DockerCredentialsRequest>,
-) -> Res<Value> {
-    with_provider!(s, pid, |p| p.docker_credentials(&rid, req)).map(Json)
+) -> Noted<Value> {
+    // The credentials themselves never reach the trail.
+    let detail = json!({ "read_write": req.read_write, "expiry_seconds": req.expiry_seconds });
+    let creds = with_provider!(s, pid, |p| p.docker_credentials(&rid, req))?;
+    Ok(noted(detail, creds))
 }
 
 /// `GET .../registries/{rid}/robots`.
@@ -271,8 +292,14 @@ pub async fn update_robot(
     _: AuthUser,
     Path((pid, rid, name)): Path<(String, String, String)>,
     Json(update): Json<RobotUpdate>,
-) -> Res<Robot> {
-    with_provider!(s, pid, |p| p.update_robot(&rid, &name, &update)).map(Json)
+) -> Noted<Robot> {
+    let robot = with_provider!(s, pid, |p| p.update_robot(&rid, &name, &update))?;
+    let detail = json!({
+        "description": update.description,
+        "disabled": update.disabled,
+        "duration": update.duration,
+    });
+    Ok(noted(detail, robot))
 }
 
 /// `DELETE .../robots/{name}`.
@@ -313,9 +340,20 @@ pub async fn create_retention_rule(
     _: AuthUser,
     Path((pid, rid)): Path<(String, String)>,
     Json(rule): Json<NewRetentionRule>,
-) -> ApiResult<(StatusCode, Json<RetentionRule>)> {
+) -> ApiResult<(StatusCode, Extension<AuditNote>, Json<RetentionRule>)> {
     let created = with_provider!(s, pid, |p| p.create_retention_rule(&rid, &rule))?;
-    Ok((StatusCode::CREATED, Json(created)))
+    let note = AuditNote {
+        target: Some(format!("rule {}", created.id)),
+        detail: Some(json!({
+            "rule_type": rule.rule_type,
+            "count": rule.count,
+            "repository": [rule.repository_action, rule.repository_match],
+            "tag": [rule.tag_action, rule.tag_match],
+            "untagged": rule.untagged,
+        })),
+        ..AuditNote::default()
+    };
+    Ok((StatusCode::CREATED, Extension(note), Json(created)))
 }
 
 /// Rule pause/resume body.
@@ -335,10 +373,10 @@ pub async fn update_retention_rule(
     _: AuthUser,
     Path((pid, rid, rule_id)): Path<(String, String, i64)>,
     Json(t): Json<RuleToggle>,
-) -> Res<RetentionRule> {
-    with_provider!(s, pid, |p| p
-        .set_retention_rule_disabled(&rid, rule_id, t.disabled))
-    .map(Json)
+) -> Noted<RetentionRule> {
+    let rule = with_provider!(s, pid, |p| p
+        .set_retention_rule_disabled(&rid, rule_id, t.disabled))?;
+    Ok(noted(json!({ "disabled": t.disabled }), rule))
 }
 
 /// `DELETE .../retention/rules/{rule_id}`.
@@ -372,12 +410,13 @@ pub async fn set_retention_schedule(
     _: AuthUser,
     Path((pid, rid)): Path<(String, String)>,
     Json(input): Json<ScheduleInput>,
-) -> Res<RetentionSchedule> {
+) -> Noted<RetentionSchedule> {
     let cron = input.cron.trim();
     if cron.is_empty() {
         return Err(ApiError::BadRequest("cron is required".into()));
     }
-    with_provider!(s, pid, |p| p.set_retention_schedule(&rid, cron)).map(Json)
+    let schedule = with_provider!(s, pid, |p| p.set_retention_schedule(&rid, cron))?;
+    Ok(noted(json!({ "cron": cron }), schedule))
 }
 
 /// Retention run body.
@@ -402,12 +441,13 @@ pub async fn run_retention(
     Extension(perms): Extension<Permissions>,
     Path((pid, rid)): Path<(String, String)>,
     Json(input): Json<RunInput>,
-) -> Res<RetentionExecution> {
+) -> Noted<RetentionExecution> {
     // A dry run only reports; a real run deletes images.
     if !input.dry_run && !perms.allows(&pid, Some(&rid), Access::Delete) {
         return Err(ApiError::Forbidden(
             "a real retention run deletes images and needs delete access".into(),
         ));
     }
-    with_provider!(s, pid, |p| p.run_retention(&rid, input.dry_run)).map(Json)
+    let run = with_provider!(s, pid, |p| p.run_retention(&rid, input.dry_run))?;
+    Ok(noted(json!({ "dry_run": input.dry_run }), run))
 }

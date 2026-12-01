@@ -13,6 +13,7 @@ const RepositoryDetail = lazy(pageLoaders.RepositoryDetail);
 const OAuthCallback = lazy(pageLoaders.OAuthCallback);
 const Account = lazy(pageLoaders.Account);
 const Users = lazy(pageLoaders.Users);
+const Audit = lazy(pageLoaders.Audit);
 
 /** The server refuses these routes to users anyway; send them home instead. */
 function AdminOnly({ children }: { children: ReactNode }) {
@@ -35,6 +36,7 @@ export default function App() {
             <Route path="/oauth/callback" element={<OAuthCallback />} />
             <Route path="/account" element={<Account />} />
             <Route path="/users" element={<AdminOnly><Users /></AdminOnly>} />
+            <Route path="/audit" element={<AdminOnly><Audit /></AdminOnly>} />
             <Route path="*" element={<Navigate to="/providers" replace />} />
           </Route>
         </Route>

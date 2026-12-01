@@ -222,6 +222,17 @@ base64url of the name without the registry prefix (`simjos/backend` is
 | `PUT` / `DELETE` | `.../retention/rules/{rule_id}` |
 | `PUT` | `.../retention/schedule` |
 | `POST` | `.../retention/executions` |
+| `POST` | `/api/logout` (records the sign-out; the token itself stays valid until it expires) |
+| `GET` | `/api/audit` (admin; `user`, `action` (`repository.` matches a group), `outcome`, `provider`, `q`, `from`, `to`, `limit`, `cursor`) |
+
+### Audit log
+
+Every sign-in, failed ones included, every sign-out, and every request that
+changes something is recorded, with the user, the target, the result, the
+client address and browser. Requests refused for missing access are recorded
+as `denied`. Browsing is not. Admins read it under **Audit log**; entries
+older than `REGISTRY_AUDIT__RETENTION_DAYS` (default 365) are deleted daily.
+The table is described in [docs/database.md](docs/database.md#audit_log).
 
 List endpoints take `per_page` and `cursor` and return
 `{ items, total, next_cursor, prev_cursor }`.
@@ -300,3 +311,4 @@ Rules for AI agents working on this repo are in [`AGENTS.md`](AGENTS.md).
 | OCI registry provider (Distribution API, Basic and bearer auth, anonymous) | Done |
 | zot provider (search extension, falls back to the OCI calls) | Done |
 | Local zot and `registry:2` for development (`--profile dev`) | Done |
+| Audit log: sign-ins, sign-outs and every change, refused ones included; admin page | Done |

@@ -29,6 +29,30 @@ pub struct AppConfig {
     /// Directory of the built SPA. When set, the server also serves the UI.
     #[serde(default)]
     pub web_dir: Option<String>,
+    /// How long the audit trail is kept.
+    #[serde(default)]
+    pub audit: AuditConfig,
+}
+
+/// Audit trail retention.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuditConfig {
+    /// Entries older than this many days are deleted once a day. 0 keeps
+    /// them forever.
+    #[serde(default = "default_audit_retention_days")]
+    pub retention_days: u32,
+}
+
+fn default_audit_retention_days() -> u32 {
+    365
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: default_audit_retention_days(),
+        }
+    }
 }
 
 /// Docker Hub API base; overridable for tests.

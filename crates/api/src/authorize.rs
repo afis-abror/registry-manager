@@ -3,8 +3,10 @@
 
 use axum::extract::{FromRequestParts, MatchedPath, RawPathParams, State};
 use axum::http::Method;
+use axum::response::IntoResponse;
 use domain::{Access, Permissions, UserRole};
 
+use crate::audit;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -34,9 +36,11 @@ pub(crate) fn need(method: &Method, path: &str) -> Need {
     let read = *method == Method::GET || *method == Method::HEAD;
     match path {
         "/health" | "/auth/login" => Need::Public,
-        "/api/me" | "/api/me/password" | "/api/provider-kinds" | "/api/oauth/config" => {
-            Need::SignedIn
-        }
+        "/api/me"
+        | "/api/me/password"
+        | "/api/logout"
+        | "/api/provider-kinds"
+        | "/api/oauth/config" => Need::SignedIn,
         "/api/providers" if read => Need::SignedIn,
         "/api/providers/{pid}" if read => Need::SeeProvider,
         "/api/providers/{pid}/registries" if read => Need::SeeProvider,
@@ -57,7 +61,8 @@ pub(crate) fn need(method: &Method, path: &str) -> Need {
 }
 
 /// Check the route's [`Need`] and leave the user's [`Permissions`] in the
-/// request extensions for handlers that filter lists.
+/// request extensions for handlers that filter lists. Every request that is
+/// not a read goes on the audit trail, refused or not.
 ///
 /// # Errors
 ///
@@ -80,6 +85,7 @@ pub async fn authorize(
             .await);
     }
 
+    // No user to name before this point, so a 401 is not recorded.
     let AuthUser(claims) = AuthUser::from_request_parts(&mut parts, &state).await?;
     let role = UserRole::from_db(&claims.role);
     let perms = if role == UserRole::Admin {
@@ -101,6 +107,11 @@ pub async fn authorize(
             })
             .unwrap_or_default()
     };
+    let trail = if audit::audited(&parts.method, &path) {
+        Some(audit::begin(&state, &parts, &path, &claims, param).await)
+    } else {
+        None
+    };
     let pid = param("pid");
     let allowed = match need {
         Need::Public | Need::SignedIn => true,
@@ -109,19 +120,24 @@ pub async fn authorize(
         Need::ProviderWide(access) => perms.allows(&pid, None, access),
         Need::Registry(access) => perms.allows(&pid, Some(&param("rid")), access),
     };
-    if !allowed {
-        return Err(ApiError::Forbidden(match need {
+    let response = if allowed {
+        parts.extensions.insert(perms);
+        next.run(axum::extract::Request::from_parts(parts, body))
+            .await
+    } else {
+        ApiError::Forbidden(match need {
             Need::Admin => "administrator access required".into(),
             Need::Registry(a) | Need::ProviderWide(a) => {
                 format!("you have no {} access here", access_word(a))
             }
             _ => "you have no access to this provider".into(),
-        }));
+        })
+        .into_response()
+    };
+    if let Some(entry) = trail {
+        audit::finish(&state, entry, audit::Ended::of(&response)).await;
     }
-    parts.extensions.insert(perms);
-    Ok(next
-        .run(axum::extract::Request::from_parts(parts, body))
-        .await)
+    Ok(response)
 }
 
 fn access_word(a: Access) -> &'static str {
@@ -149,6 +165,8 @@ mod tests {
         );
         assert_eq!(need(&Method::POST, "/api/providers"), Need::Admin);
         assert_eq!(need(&Method::GET, "/api/users"), Need::Admin);
+        assert_eq!(need(&Method::GET, "/api/audit"), Need::Admin);
+        assert_eq!(need(&Method::POST, "/api/logout"), Need::SignedIn);
         assert_eq!(need(&Method::GET, "/api/providers"), Need::SignedIn);
         assert_eq!(need(&Method::POST, "/auth/login"), Need::Public);
         assert_eq!(

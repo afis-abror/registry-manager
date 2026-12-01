@@ -2,10 +2,12 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::{Extension, Json};
 use domain::{Grant, User, UserRole};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
+use crate::audit::AuditNote;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -80,7 +82,7 @@ pub struct NewUser {
 pub async fn create(
     State(state): State<AppState>,
     Json(input): Json<NewUser>,
-) -> ApiResult<(StatusCode, Json<UserView>)> {
+) -> ApiResult<(StatusCode, Extension<AuditNote>, Json<UserView>)> {
     check_password(&input.password)?;
     let user = state
         .store
@@ -90,7 +92,16 @@ pub async fn create(
             input.role.unwrap_or(UserRole::User),
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(view(&state, user).await?)))
+    let note = AuditNote {
+        target: Some(user.username.clone()),
+        detail: Some(json!({ "role": user.role })),
+        ..AuditNote::default()
+    };
+    Ok((
+        StatusCode::CREATED,
+        Extension(note),
+        Json(view(&state, user).await?),
+    ))
 }
 
 /// `PUT /api/users/{uid}` body; omitted fields stay as they are.
@@ -114,7 +125,7 @@ pub async fn update(
     State(state): State<AppState>,
     Path(uid): Path<String>,
     Json(input): Json<UserUpdate>,
-) -> ApiResult<Json<UserView>> {
+) -> ApiResult<(Extension<AuditNote>, Json<UserView>)> {
     if let Some(p) = &input.password {
         check_password(p)?;
     }
@@ -129,7 +140,11 @@ pub async fn update(
     if let Some(p) = &input.password {
         state.store.set_password(&uid, p).await?;
     }
-    Ok(Json(view(&state, user).await?))
+    let note = AuditNote::detail(json!({
+        "role": input.role,
+        "password_reset": input.password.is_some(),
+    }));
+    Ok((Extension(note), Json(view(&state, user).await?)))
 }
 
 /// `DELETE /api/users/{uid}`.
@@ -173,6 +188,8 @@ pub async fn set_grants(
     State(state): State<AppState>,
     Path(uid): Path<String>,
     Json(input): Json<Vec<Grant>>,
-) -> ApiResult<Json<Vec<Grant>>> {
-    Ok(Json(state.store.replace_grants(&uid, &input).await?))
+) -> ApiResult<(Extension<AuditNote>, Json<Vec<Grant>>)> {
+    let grants = state.store.replace_grants(&uid, &input).await?;
+    let note = AuditNote::detail(json!({ "grants": grants }));
+    Ok((Extension(note), Json(grants)))
 }

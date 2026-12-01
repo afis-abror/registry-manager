@@ -65,11 +65,13 @@ impl IntoResponse for ApiError {
         if status.is_server_error() {
             tracing::error!(error = %self, "api error");
         }
-        (
-            status,
-            Json(json!({ "error": self.to_string(), "code": code })),
-        )
-            .into_response()
+        let message = self.to_string();
+        let mut response =
+            (status, Json(json!({ "error": message, "code": code }))).into_response();
+        response
+            .extensions_mut()
+            .insert(crate::audit::ErrorText(message));
+        response
     }
 }
 

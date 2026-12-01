@@ -220,3 +220,40 @@ export interface RetentionExecution {
 export interface DockerConfig {
   auths?: Record<string, { auth?: string; username?: string; password?: string }>;
 }
+
+export type AuditOutcome = "success" | "failure" | "denied";
+
+/** One entry of the audit trail. Names are as they were at the time. */
+export interface AuditEntry {
+  id: string;
+  /** Epoch millis. */
+  at: number;
+  user_id: string | null;
+  /** On a failed sign-in, the name that was typed. */
+  username: string | null;
+  action: string;
+  outcome: AuditOutcome;
+  status: number;
+  method: string;
+  path: string;
+  provider_id: string | null;
+  provider_name: string | null;
+  registry_id: string | null;
+  target: string | null;
+  detail: Record<string, unknown> | null;
+  error: string | null;
+  ip: string | null;
+  user_agent: string | null;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  next_cursor: string | null;
+}
+
+export interface AuditFilter {
+  user: string;
+  action: string;
+  outcome: AuditOutcome | "";
+  q: string;
+}

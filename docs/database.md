@@ -85,6 +85,39 @@ OAuth2 logins in progress. A row is deleted when its callback arrives
 
 Index `ix_oauth_states_expires_at` on `expires_at`.
 
+## `audit_log`
+
+The audit trail: every sign-in (failed ones too), sign-out, and request that
+changes something, including ones refused for missing access. Reads are not
+recorded. No foreign keys, so an entry outlives the user and provider it
+names; names are copied in when it is written. Rows older than
+`REGISTRY_AUDIT__RETENTION_DAYS` (default 365, `0` keeps them) are deleted at
+start and once a day.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `TEXT` PK | UUID |
+| `created_at` | `BIGINT` NOT NULL | epoch ms |
+| `user_id` | `TEXT` | acting user; on a failed sign-in, the account the typed name matched, else null |
+| `username` | `TEXT` | login name at the time; on a failed sign-in, what was typed |
+| `action` | `TEXT` NOT NULL | such as `login`, `repository.delete`, `retention.run`; a route without a name is stored as `METHOD /route/{pattern}` |
+| `outcome` | `TEXT` NOT NULL | CHECK `IN ('success', 'failure', 'denied')`; `denied` is a 403 |
+| `status` | `INTEGER` NOT NULL | HTTP status of the response |
+| `method` | `TEXT` NOT NULL | HTTP method |
+| `path` | `TEXT` NOT NULL | request path without the query |
+| `provider_id` | `TEXT` | provider touched |
+| `provider_name` | `TEXT` | its name at the time |
+| `registry_id` | `TEXT` | registry touched |
+| `target` | `TEXT` | image, `image@digest`, robot, `rule <id>`, or a user's name |
+| `detail` | `JSONB` | extra facts from the handler, such as `dry_run` or a user's new role; never a password, key, token or docker credential |
+| `error` | `TEXT` | the API error message when it did not succeed |
+| `ip` | `TEXT` | `X-Real-IP`, else the first `X-Forwarded-For` hop, else the peer address |
+| `user_agent` | `TEXT` | the client's `User-Agent` |
+
+Text columns are cut to 512 characters. Indexes `ix_audit_log_created` on
+`(created_at DESC, id DESC)` (the list and its cursor) and `ix_audit_log_user`
+on `(username, created_at DESC)`.
+
 ## References and deletes
 
 | From | To | On delete |
@@ -103,20 +136,21 @@ Index `ix_oauth_states_expires_at` on `expires_at`.
 | `m0004_user_grants` | renames role `viewer` to `user` (existing viewers get no grants); adds `grants` |
 | `m0005_oauth_state_redirect` | adds `oauth_states.redirect_uri` |
 | `m0006_oci_registries` | allows `kind` `oci` and `zot` and `auth_method` `anonymous`; adds `providers.endpoint` |
+| `m0007_audit_log` | adds `audit_log` |
 
 ## Checking this document against a database
 
 ```sql
 SELECT table_name, column_name, data_type, is_nullable
 FROM information_schema.columns
-WHERE table_schema = 'public' AND table_name IN ('users', 'providers', 'grants', 'oauth_states')
+WHERE table_schema = 'public' AND table_name IN ('users', 'providers', 'grants', 'oauth_states', 'audit_log')
 ORDER BY table_name, ordinal_position;
 
 SELECT conname, pg_get_constraintdef(oid)
 FROM pg_constraint
-WHERE conrelid IN ('users'::regclass, 'providers'::regclass, 'grants'::regclass, 'oauth_states'::regclass);
+WHERE conrelid IN ('users'::regclass, 'providers'::regclass, 'grants'::regclass, 'oauth_states'::regclass, 'audit_log'::regclass);
 
-SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'grants';
+SELECT indexname, indexdef FROM pg_indexes WHERE tablename IN ('grants', 'audit_log');
 
 SELECT version FROM seaql_migrations ORDER BY version;
 ```

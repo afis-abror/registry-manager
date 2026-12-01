@@ -3,8 +3,10 @@
 //! [`Store`] runs migrations on connect, seeds a default admin on an empty
 //! `users` table, and encrypts every provider secret with [`SecretBox`]
 //! before it reaches the database. Secrets only come back out through
-//! [`Store::credentials`], which the API uses to build provider clients.
+//! [`Store::credentials`], which the API uses to build provider clients. The
+//! audit trail is in `audit_log`.
 
+mod audit;
 mod crypto;
 pub mod entity;
 pub mod migration;

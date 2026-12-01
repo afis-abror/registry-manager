@@ -23,6 +23,10 @@ async fn main() -> anyhow::Result<()> {
     .await
     .context("database init failed")?;
 
+    if config.audit.retention_days > 0 {
+        tokio::spawn(prune_audit(store.clone(), config.audit.retention_days));
+    }
+
     let state = api::AppState::new(
         store,
         &config.jwt.secret,
@@ -44,6 +48,20 @@ async fn main() -> anyhow::Result<()> {
         .context("server error")?;
     tracing::info!("shutdown complete");
     Ok(())
+}
+
+/// Delete audit entries older than `days`, at start and then once a day.
+async fn prune_audit(store: Store, days: u32) {
+    let mut every_day = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+    loop {
+        every_day.tick().await;
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(i64::from(days));
+        match store.prune_audit(cutoff.timestamp_millis()).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(deleted = n, days, "pruned audit log"),
+            Err(e) => tracing::warn!(error = %e, "audit log prune failed"),
+        }
+    }
 }
 
 fn init_tracing() {

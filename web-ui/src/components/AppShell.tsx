@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Boxes, Cloud, KeyRound, LogOut, Menu, Moon, Sun, Users } from "lucide-react";
+import { Boxes, Cloud, KeyRound, LogOut, Menu, Moon, ScrollText, Sun, Users } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import type { Provider } from "../api/types";
 import { preloadPages } from "../pages/loaders";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { useHealth, useProviders } from "../api/queries";
+import { recordLogout, useHealth, useProviders } from "../api/queries";
 import { cn } from "../lib/utils";
 import { useAuth, useIsAdmin } from "../store/auth";
 import { useTheme } from "../store/theme";
@@ -57,14 +57,24 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </NavLink>
       {admin ? (
-        <NavLink to="/users" onClick={onNavigate} className={navLink}>
-          {({ isActive }) => (
-            <>
-              <Users className={cn("size-4", isActive ? "text-primary" : "text-muted-foreground")} aria-hidden="true" />
-              Users
-            </>
-          )}
-        </NavLink>
+        <>
+          <NavLink to="/users" onClick={onNavigate} className={navLink}>
+            {({ isActive }) => (
+              <>
+                <Users className={cn("size-4", isActive ? "text-primary" : "text-muted-foreground")} aria-hidden="true" />
+                Users
+              </>
+            )}
+          </NavLink>
+          <NavLink to="/audit" onClick={onNavigate} className={navLink}>
+            {({ isActive }) => (
+              <>
+                <ScrollText className={cn("size-4", isActive ? "text-primary" : "text-muted-foreground")} aria-hidden="true" />
+                Audit log
+              </>
+            )}
+          </NavLink>
+        </>
       ) : null}
       {providers.data?.length ? (
         <p className="mt-4 px-3 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Registries</p>
@@ -111,7 +121,7 @@ function Avatar({ name, className }: { name: string; className?: string }) {
 
 function UserMenu() {
   const navigate = useNavigate();
-  const { username, role, signOut } = useAuth();
+  const { token, username, role, signOut } = useAuth();
   const qc = useQueryClient();
   const { theme, toggle } = useTheme();
   const name = username ?? "User";
@@ -146,6 +156,12 @@ function UserMenu() {
               Manage users
             </DropdownMenuItem>
           ) : null}
+          {role === "admin" ? (
+            <DropdownMenuItem onSelect={() => navigate("/audit")}>
+              <ScrollText className="size-4 text-muted-foreground" aria-hidden="true" />
+              Audit log
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem onSelect={() => navigate("/account")}>
             <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
             Change password
@@ -167,6 +183,8 @@ function UserMenu() {
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => {
+              // The token is passed along because signOut drops it at once.
+              void recordLogout(token);
               qc.clear();
               signOut();
               navigate("/login");

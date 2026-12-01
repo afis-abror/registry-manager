@@ -2,7 +2,10 @@
 //!
 //! Public: `GET /health`, `POST /auth/login`. Everything under `/api` needs a
 //! token, and each route states the grant it needs ([`authorize::need`]).
+//! Every request that changes something, and every login, is written to the
+//! audit trail (`GET /api/audit`).
 
+mod audit;
 pub mod auth;
 mod authorize;
 mod connect;
@@ -34,6 +37,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", post(auth::login))
         .route("/api/me", get(auth::me))
         .route("/api/me/password", put(auth::change_password))
+        .route("/api/logout", post(audit::logout))
+        .route("/api/audit", get(audit::list))
         .route("/api/users", get(users::list).post(users::create))
         .route("/api/users/{uid}", put(users::update).delete(users::delete))
         .route(
@@ -158,7 +163,10 @@ pub async fn serve<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
 }

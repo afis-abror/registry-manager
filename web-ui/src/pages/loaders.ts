@@ -7,6 +7,7 @@ export const pageLoaders = {
   OAuthCallback: () => import("./OAuthCallback"),
   Account: () => import("./Account"),
   Users: () => import("./Users"),
+  Audit: () => import("./Audit"),
 };
 
 /**

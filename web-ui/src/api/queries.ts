@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, seg } from "./client";
-import type { Artifact, DockerConfig, Grant, Me, NewRegistry, NewRetentionRule, Paged, Plan, Provider, ProviderInput, ProviderKindInfo, Region, Registry, Repository, RetentionExecution, RetentionRule, RetentionSchedule, Robot, Role, UserView } from "./types";
+import type { Artifact, AuditFilter, AuditPage, DockerConfig, Grant, Me, NewRegistry, NewRetentionRule, Paged, Plan, Provider, ProviderInput, ProviderKindInfo, Region, Registry, Repository, RetentionExecution, RetentionRule, RetentionSchedule, Robot, Role, UserView } from "./types";
 
 const get = async <T,>(url: string, params?: Record<string, unknown>): Promise<T> =>
   (await api.get<T>(url, { params })).data;
@@ -64,6 +64,22 @@ export function useSetGrants(id: string) {
       void qc.invalidateQueries({ queryKey: ["users"] });
     },
   });
+}
+
+export function useAudit(filter: AuditFilter, cursor: string | null) {
+  // Empty filters are left out of the query string.
+  const params = Object.fromEntries(Object.entries({ ...filter, cursor, limit: 50 }).filter(([, v]) => v !== "" && v != null));
+  return useQuery({
+    queryKey: ["audit", filter, cursor],
+    queryFn: () => get<AuditPage>("/api/audit", params),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Tell the server about an explicit sign-out, for the audit trail. */
+export async function recordLogout(token: string | null): Promise<void> {
+  if (!token) return;
+  await api.post("/api/logout", null, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
 }
 
 export function useHealth() {

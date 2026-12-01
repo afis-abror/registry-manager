@@ -11,6 +11,7 @@ use storage::{ProviderAuth, ProviderProfile};
 use vultr::oauth::{self, AuthorizeRequest, OAuthClient, Pkce};
 use vultr::VultrClient;
 
+use crate::audit::AuditNote;
 use crate::auth::AuthUser;
 use crate::connect::with_provider;
 use crate::error::{ApiError, ApiResult};
@@ -362,7 +363,7 @@ pub async fn create(
     State(state): State<AppState>,
     _: AuthUser,
     Json(input): Json<ProviderInput>,
-) -> ApiResult<(StatusCode, Json<ProviderView>)> {
+) -> ApiResult<(StatusCode, Extension<AuditNote>, Json<ProviderView>)> {
     let kind = input
         .kind
         .ok_or_else(|| ApiError::BadRequest("kind is required".into()))?;
@@ -391,7 +392,15 @@ pub async fn create(
         .store
         .create_provider(&name, kind, &profile, &auth)
         .await?;
-    Ok((StatusCode::CREATED, Json(view(provider))))
+    let note = AuditNote {
+        provider_id: Some(provider.id.clone()),
+        detail: Some(serde_json::json!({
+            "kind": provider.kind,
+            "auth_method": provider.auth_method,
+        })),
+        ..AuditNote::default()
+    };
+    Ok((StatusCode::CREATED, Extension(note), Json(view(provider))))
 }
 
 /// `PUT /api/providers/{id}`. Switching to `api_key` needs the key in the
@@ -405,7 +414,7 @@ pub async fn update(
     _: AuthUser,
     Path(id): Path<String>,
     Json(input): Json<ProviderInput>,
-) -> ApiResult<Json<ProviderView>> {
+) -> ApiResult<(Extension<AuditNote>, Json<ProviderView>)> {
     let current = state.store.get_provider(&id).await?;
     let method = input.auth_method.unwrap_or(current.auth_method);
     check_method(current.kind, method)?;
@@ -457,7 +466,14 @@ pub async fn update(
         .store
         .update_provider(&id, input.name.as_deref(), profile.as_ref(), auth.as_ref())
         .await?;
-    Ok(Json(view(provider)))
+    // Says that credentials changed, never what they are.
+    let note = AuditNote::detail(serde_json::json!({
+        "renamed_to": (provider.name != current.name).then_some(&provider.name),
+        "auth_method": provider.auth_method,
+        "credentials_changed": auth.is_some(),
+        "endpoint": provider.endpoint,
+    }));
+    Ok((Extension(note), Json(view(provider))))
 }
 
 /// `DELETE /api/providers/{id}`. Only the stored connection is removed;
@@ -599,7 +615,7 @@ pub async fn oauth_callback(
     State(state): State<AppState>,
     _: AuthUser,
     Json(cb): Json<OAuthCallback>,
-) -> ApiResult<Json<ProviderView>> {
+) -> ApiResult<(Extension<AuditNote>, Json<ProviderView>)> {
     let login = state
         .store
         .take_oauth_state(&cb.state)
@@ -640,5 +656,10 @@ pub async fn oauth_callback(
         )
         .await?;
     with_provider!(state, provider_id, |p| p.verify())?;
-    Ok(Json(view(state.store.get_provider(&provider_id).await?)))
+    let provider = state.store.get_provider(&provider_id).await?;
+    let note = AuditNote {
+        provider_id: Some(provider_id),
+        ..AuditNote::default()
+    };
+    Ok((Extension(note), Json(view(provider))))
 }

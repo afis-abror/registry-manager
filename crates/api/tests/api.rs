@@ -903,3 +903,176 @@ async fn users_are_managed_by_admins_and_the_last_admin_stays() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn the_audit_trail_records_logins_changes_and_refusals() {
+    let Some(ctx) = setup().await else {
+        return;
+    };
+    Mock::given(method("GET"))
+        .and(path("/v2/registries"))
+        .and(header("authorization", "Bearer audit-key-9876"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"registries": []})))
+        .mount(&ctx.vultr)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/v2/registry/r1/repository/team%2Fapp"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&ctx.vultr)
+        .await;
+    let (_, me) = send(&ctx.app, "GET", "/api/me", Some(&ctx.viewer), None).await;
+    let viewer = me["username"].as_str().unwrap().to_owned();
+    let stranger = format!("nobody-{}", uuid::Uuid::new_v4());
+
+    let wrong = json!({ "username": viewer, "password": "not-the-password" });
+    let (status, _) = send(&ctx.app, "POST", "/auth/login", None, Some(wrong)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let unknown = json!({ "username": stranger, "password": "x" });
+    send(&ctx.app, "POST", "/auth/login", None, Some(unknown)).await;
+
+    let name = format!("audit-{}", uuid::Uuid::new_v4());
+    let new = json!({"name": name, "kind": "vultr", "auth_method": "api_key", "api_key": "audit-key-9876"});
+    let (status, provider) = send(
+        &ctx.app,
+        "POST",
+        "/api/providers",
+        Some(&ctx.admin),
+        Some(new),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{provider}");
+    let pid = provider["id"].as_str().unwrap();
+    grant(
+        &ctx,
+        json!([{"provider_id": pid, "registry_id": "r1", "read": true}]),
+    )
+    .await;
+    let repo = format!("/api/providers/{pid}/registries/r1/repositories/team%2Fapp");
+    let (status, _) = send(&ctx.app, "DELETE", &repo, Some(&ctx.viewer), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    grant(
+        &ctx,
+        json!([{"provider_id": pid, "registry_id": "r1", "delete": true}]),
+    )
+    .await;
+    let (status, _) = send(&ctx.app, "DELETE", &repo, Some(&ctx.viewer), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&ctx.app, "POST", "/api/logout", Some(&ctx.viewer), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &ctx.app,
+        "DELETE",
+        &format!("/api/providers/{pid}"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = send(&ctx.app, "GET", "/api/audit", Some(&ctx.viewer), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the trail is for admins");
+
+    let (status, page) = send(
+        &ctx.app,
+        "GET",
+        &format!("/api/audit?user={viewer}"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let actions: Vec<(&str, &str)> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["action"].as_str().unwrap(),
+                e["outcome"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("logout", "success"),
+            ("repository.delete", "success"),
+            ("repository.delete", "denied"),
+            ("login", "failure"),
+            ("login", "success"),
+        ],
+        "newest first"
+    );
+    let deleted = &page["items"][1];
+    assert_eq!(deleted["target"], "team/app");
+    assert_eq!(deleted["provider_name"], name.as_str());
+    assert_eq!(deleted["registry_id"], "r1");
+    assert_eq!(deleted["status"], 204);
+    assert_eq!(page["items"][2]["error"], "you have no delete access here");
+    assert_eq!(page["items"][3]["detail"]["reason"], "wrong password");
+
+    let (_, page) = send(
+        &ctx.app,
+        "GET",
+        &format!("/api/audit?user={stranger}"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(page["items"][0]["detail"]["reason"], "unknown user");
+    assert_eq!(page["items"][0]["user_id"], Value::Null);
+
+    // The provider is gone, but its entries keep its name.
+    let (_, page) = send(
+        &ctx.app,
+        "GET",
+        &format!("/api/audit?q={name}&action=provider."),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    let names: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["provider.delete", "provider.create"]);
+    assert_eq!(page["items"][1]["detail"]["auth_method"], "api_key");
+    assert!(
+        !page.to_string().contains("audit-key-9876"),
+        "key leaked: {page}"
+    );
+
+    let (_, first) = send(
+        &ctx.app,
+        "GET",
+        &format!("/api/audit?user={viewer}&limit=2"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let (_, second) = send(
+        &ctx.app,
+        "GET",
+        &format!("/api/audit?user={viewer}&limit=2&cursor={cursor}"),
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(
+        second["items"][0]["outcome"], "denied",
+        "the next page goes on from the cursor"
+    );
+    let (status, _) = send(
+        &ctx.app,
+        "GET",
+        "/api/audit?outcome=maybe",
+        Some(&ctx.admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

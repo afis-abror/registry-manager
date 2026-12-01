@@ -2,10 +2,13 @@
 
 use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
+use axum::http::StatusCode;
 use axum::Json;
+use domain::AuditOutcome;
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 
+use crate::audit;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -105,32 +108,49 @@ pub struct LoginResponse {
     pub role: String,
 }
 
-/// `POST /auth/login`.
+/// `POST /auth/login`. Every attempt goes on the audit trail with the name
+/// that was typed; the password never does.
 ///
 /// # Errors
 ///
 /// Returns 401 for an unknown user or a wrong password.
 pub async fn login(
     State(state): State<AppState>,
+    parts: Parts,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
-    let invalid = || ApiError::Unauthorized("invalid username or password".into());
-    let user = state
-        .store
-        .find_user_by_username(req.username.trim())
-        .await?
-        .ok_or_else(invalid)?;
-    if !storage::password::verify_password(&req.password, &user.password_hash)? {
-        return Err(invalid());
-    }
+    let mut trail = audit::entry("login".into(), &parts);
+    let name = req.username.trim();
+    trail.username = Some(name.to_owned());
+    let user = state.store.find_user_by_username(name).await?;
+    let reason = match &user {
+        None => Some("unknown user"),
+        Some(u) if !storage::password::verify_password(&req.password, &u.password_hash)? => {
+            Some("wrong password")
+        }
+        Some(_) => None,
+    };
+    trail.user_id = user.as_ref().map(|u| u.id.clone());
+    let (Some(user), None) = (user, reason) else {
+        let err = ApiError::Unauthorized("invalid username or password".into());
+        trail.status = StatusCode::UNAUTHORIZED.as_u16();
+        trail.outcome = AuditOutcome::Failure;
+        trail.error = Some(err.to_string());
+        trail.detail = reason.map(|r| serde_json::json!({ "reason": r }));
+        audit::record(&state, trail).await;
+        return Err(err);
+    };
     let claims = Claims {
         sub: user.id,
         username: user.username.clone(),
         role: user.role.as_str().to_owned(),
         exp: chrono::Utc::now().timestamp() + state.access_expiration,
     };
+    let token = encode_token(&claims, &state.jwt_secret)?;
+    trail.status = StatusCode::OK.as_u16();
+    audit::record(&state, trail).await;
     Ok(Json(LoginResponse {
-        token: encode_token(&claims, &state.jwt_secret)?,
+        token,
         expires_in: state.access_expiration,
         username: user.username,
         role: claims.role,
@@ -169,7 +189,7 @@ pub async fn change_password(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
     Json(req): Json<PasswordChange>,
-) -> Result<axum::http::StatusCode, ApiError> {
+) -> Result<StatusCode, ApiError> {
     if req.new_password.chars().count() < 8 {
         return Err(ApiError::BadRequest(
             "new password must be at least 8 characters".into(),
@@ -187,7 +207,7 @@ pub async fn change_password(
         .store
         .set_password(&user.id, &req.new_password)
         .await?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
