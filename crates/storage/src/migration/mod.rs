@@ -10,6 +10,7 @@ mod m0004_user_grants;
 mod m0005_oauth_state_redirect;
 mod m0006_oci_registries;
 mod m0007_audit_log;
+mod m0008_must_change_password;
 
 /// Brings the schema up to date; run by [`crate::Store::connect`].
 pub struct Migrator;
@@ -25,6 +26,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0005_oauth_state_redirect::Migration),
             Box::new(m0006_oci_registries::Migration),
             Box::new(m0007_audit_log::Migration),
+            Box::new(m0008_must_change_password::Migration),
         ]
     }
 }

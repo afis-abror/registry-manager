@@ -12,7 +12,8 @@ copied to another row or column does not decrypt.
 
 ## `users`
 
-People who sign in to the UI. An empty table is seeded with `admin` / `admin`.
+People who sign in to the UI. An empty table is seeded with `admin` / `admin`
+and `must_change_password = TRUE`, so the first sign-in must set a real password.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -20,6 +21,7 @@ People who sign in to the UI. An empty table is seeded with `admin` / `admin`.
 | `username` | `TEXT` NOT NULL UNIQUE | login name |
 | `password_hash` | `TEXT` NOT NULL | argon2 PHC string |
 | `role` | `TEXT` NOT NULL | `admin` or `user` (CHECK `users_role_check`) |
+| `must_change_password` | `BOOLEAN` NOT NULL DEFAULT `FALSE` | seeded admin only: the UI forces a password change |
 | `created_at` | `BIGINT` NOT NULL | epoch ms |
 
 ## `providers`
@@ -137,6 +139,7 @@ on `(username, created_at DESC)`.
 | `m0005_oauth_state_redirect` | adds `oauth_states.redirect_uri` |
 | `m0006_oci_registries` | allows `kind` `oci` and `zot` and `auth_method` `anonymous`; adds `providers.endpoint` |
 | `m0007_audit_log` | adds `audit_log` |
+| `m0008_must_change_password` | adds `users.must_change_password`; flags the seeded admin |
 
 ## Checking this document against a database
 

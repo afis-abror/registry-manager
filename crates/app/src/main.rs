@@ -11,6 +11,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 async fn main() -> anyhow::Result<()> {
     init_tracing();
     let config = AppConfig::load()?;
+    reject_sample_secrets(&config)?;
     tracing::info!(%VERSION, "registry-manager starting");
 
     let secrets = SecretBox::from_base64(&config.secret_key)?;
@@ -47,6 +48,26 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("server error")?;
     tracing::info!("shutdown complete");
+    Ok(())
+}
+/// Refuse the documented sample secrets: an operator who runs without
+/// setting their own keys gets a server anyone can forge sessions for.
+fn reject_sample_secrets(config: &AppConfig) -> anyhow::Result<()> {
+    // The compose file's local-only defaults.
+    const SAMPLE_JWT: &str = "change-me-local-only";
+    const SAMPLE_KEY_B64: &str = "bG9jYWwtZGV2LW9ubHktMzItYnl0ZS1rZXktISEhISE=";
+    let mut offenders = Vec::new();
+    if config.jwt.secret == SAMPLE_JWT {
+        offenders.push("REGISTRY_JWT__SECRET");
+    }
+    if config.secret_key.trim() == SAMPLE_KEY_B64 {
+        offenders.push("REGISTRY_SECRET_KEY");
+    }
+    anyhow::ensure!(
+        offenders.is_empty(),
+        "refusing to start with the sample value(s) for {}; generate real ones, e.g. with `openssl rand -base64 32`",
+        offenders.join(" and ")
+    );
     Ok(())
 }
 

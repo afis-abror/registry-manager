@@ -89,8 +89,9 @@ pub(crate) fn action(method: &Method, path: &str) -> String {
     name.to_owned()
 }
 
-/// Where a request came from. Behind the ingress the peer is the ingress, so
-/// its `X-Real-IP` (or the first `X-Forwarded-For` hop) wins.
+/// Where a request came from. Proxy headers are read only when the request
+/// came from a trusted proxy (the loopback/ingress peer), so a client that
+/// reaches the server directly cannot forge the IP on its audit entries.
 pub(crate) fn client(
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
@@ -102,14 +103,19 @@ pub(crate) fn client(
             .map(str::trim)
             .filter(|v| !v.is_empty())
     };
-    let ip = header("x-real-ip")
-        .or_else(|| {
-            header("x-forwarded-for")
-                .and_then(|v| v.split(',').next())
-                .map(str::trim)
-        })
-        .map(str::to_owned)
-        .or_else(|| peer.map(|p| p.ip().to_string()));
+    let trusted = peer.is_some_and(|p| p.ip().is_loopback());
+    let ip = if trusted {
+        header("x-real-ip")
+            .or_else(|| {
+                header("x-forwarded-for")
+                    .and_then(|v| v.split(',').next())
+                    .map(str::trim)
+            })
+            .map(str::to_owned)
+            .or_else(|| peer.map(|p| p.ip().to_string()))
+    } else {
+        peer.map(|p| p.ip().to_string())
+    };
     (ip, header("user-agent").map(str::to_owned))
 }
 
@@ -366,14 +372,28 @@ mod tests {
     }
 
     #[test]
-    fn the_ingress_address_wins_over_the_peer() {
+    fn proxy_headers_are_trusted_only_from_a_loopback_peer() {
         let peer: SocketAddr = "10.0.0.9:5000".parse().unwrap();
+        let loopback: SocketAddr = "127.0.0.1:5000".parse().unwrap();
         let mut h = HeaderMap::new();
-        assert_eq!(client(&h, Some(peer)).0.as_deref(), Some("10.0.0.9"));
-        h.insert("x-forwarded-for", "203.0.113.7, 10.0.0.2".parse().unwrap());
-        assert_eq!(client(&h, Some(peer)).0.as_deref(), Some("203.0.113.7"));
         h.insert("x-real-ip", "198.51.100.4".parse().unwrap());
-        assert_eq!(client(&h, Some(peer)).0.as_deref(), Some("198.51.100.4"));
+        // Direct peer: headers ignored.
+        assert_eq!(client(&h, Some(peer)).0.as_deref(), Some("10.0.0.9"));
+        // Loopback peer (the ingress): headers win.
+        assert_eq!(
+            client(&h, Some(loopback)).0.as_deref(),
+            Some("198.51.100.4")
+        );
+        h.clear();
+        h.insert("x-forwarded-for", "203.0.113.7, 10.0.0.2".parse().unwrap());
+        assert_eq!(client(&h, Some(loopback)).0.as_deref(), Some("203.0.113.7"));
+        // No header from the ingress: fall back to the peer.
+        assert_eq!(
+            client(&HeaderMap::new(), Some(loopback)).0.as_deref(),
+            Some("127.0.0.1")
+        );
+        // No peer, no headers: no IP.
+        assert_eq!(client(&HeaderMap::new(), None).0, None);
     }
 
     #[test]

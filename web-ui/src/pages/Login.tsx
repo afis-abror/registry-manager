@@ -26,11 +26,11 @@ export default function Login() {
     setPending(true);
     setError(null);
     try {
-      const { data } = await api.post<{ token: string }>("/auth/login", { username, password });
+      const { data } = await api.post<{ token: string; must_change_password?: boolean }>("/auth/login", { username, password });
       // Nothing cached for a previous account may show for this one.
       qc.clear();
       signIn(data.token);
-      navigate(from, { replace: true });
+      navigate(data.must_change_password ? "/account" : from, { replace: true });
     } catch (err) {
       setError(apiErrorMessage(err, "Sign-in failed"));
     } finally {

@@ -32,6 +32,8 @@ pub struct AppState {
     pub dockerhub_base: Arc<str>,
     /// Docker Hub session tokens, reused across requests.
     pub dockerhub_tokens: Arc<dockerhub::TokenCache>,
+    /// Failed-login throttling, per username.
+    pub login_throttle: Arc<crate::auth::LoginThrottle>,
     /// Tokens and manifest details for self-hosted (OCI, zot) registries.
     pub oci_cache: Arc<oci::OciCache>,
 }
@@ -65,6 +67,7 @@ impl AppState {
             oauth_endpoints: Arc::default(),
             dockerhub_base: Arc::from(dockerhub::DEFAULT_API_BASE),
             dockerhub_tokens: Arc::default(),
+            login_throttle: Arc::default(),
             oci_cache: Arc::default(),
         })
     }

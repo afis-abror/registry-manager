@@ -268,6 +268,7 @@ impl Store {
             username: Set(DEFAULT_ADMIN_USERNAME.to_owned()),
             password_hash: Set(password::hash_password(DEFAULT_ADMIN_PASSWORD)?),
             role: Set(UserRole::Admin.as_str().to_owned()),
+            must_change_password: Set(true),
             created_at: Set(now_ms()),
         }
         .insert(&self.db)
@@ -329,6 +330,7 @@ impl Store {
             username: Set(username.to_owned()),
             password_hash: Set(password::hash_password(password)?),
             role: Set(role.as_str().to_owned()),
+            must_change_password: Set(false),
             created_at: Set(now_ms()),
         }
         .insert(&self.db)
@@ -350,6 +352,7 @@ impl Store {
             .ok_or_else(|| Error::NotFound("user not found".into()))?;
         let mut active: users::ActiveModel = model.into();
         active.password_hash = Set(password::hash_password(new_password)?);
+        active.must_change_password = Set(false);
         active.update(&self.db).await.map_err(db_err)?;
         Ok(())
     }
@@ -810,6 +813,7 @@ fn user_from(m: users::Model) -> User {
         username: m.username,
         password_hash: m.password_hash,
         role: UserRole::from_db(&m.role),
+        must_change_password: m.must_change_password,
         created_at: m.created_at,
     }
 }

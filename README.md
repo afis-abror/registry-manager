@@ -111,7 +111,9 @@ cp .env.sample .env          # set REGISTRY_SECRET_KEY: openssl rand -base64 32
 make up                      # http://localhost:8080, sign in as admin / admin
 ```
 
-Change the admin password on the Account page after the first sign-in.
+The first sign-in lands on the Account page: the seeded `admin` account must set
+a new password before anything else. The server refuses to start while
+`REGISTRY_JWT__SECRET` or `REGISTRY_SECRET_KEY` still holds the sample value.
 
 **Development** (hot reload):
 

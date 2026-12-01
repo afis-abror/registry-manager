@@ -43,6 +43,9 @@ pub struct User {
     pub password_hash: String,
     /// Access level.
     pub role: UserRole,
+    /// The user must set a new password before the API opens; the seeded
+    /// default admin starts this way.
+    pub must_change_password: bool,
     /// Creation time (epoch millis).
     pub created_at: i64,
 }

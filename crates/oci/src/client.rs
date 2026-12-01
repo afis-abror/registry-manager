@@ -229,11 +229,12 @@ impl OciClient {
         }
     }
 
-    /// Whether credentials may go to `realm`: the registry's own host, or
-    /// any https token service (Docker Hub, Harbor, and GitLab hand tokens
-    /// out from another host). Plain http elsewhere would leak them.
+    /// Whether credentials may go to `realm`: only the registry's own host.
+    /// Docker Hub, Harbor, and GitLab hand tokens out from the registry host
+    /// itself, and any other host is an exfiltration path a compromised
+    /// registry could name in its `WWW-Authenticate` challenge.
     fn may_send_credentials(&self, realm: &Url) -> bool {
-        realm.host_str() == self.base.host_str() || realm.scheme() == "https"
+        realm.host_str() == self.base.host_str()
     }
 
     /// Get a bearer token from the challenge's realm.
@@ -472,18 +473,21 @@ mod tests {
     }
 
     #[test]
-    fn credentials_go_only_to_the_registry_or_https_realms() {
+    fn credentials_go_only_to_the_registry_host() {
         let c = OciClient::new(
             reqwest::Client::new(),
-            "http://reg.local:5000",
+            "https://reg.local:5000",
             Some("u"),
             Some("p".into()),
             Flavor::Generic,
             Arc::default(),
         )
         .unwrap();
-        assert!(c.may_send_credentials(&Url::parse("http://reg.local:5001/token").unwrap()));
-        assert!(c.may_send_credentials(&Url::parse("https://auth.example/token").unwrap()));
-        assert!(!c.may_send_credentials(&Url::parse("http://evil.example/token").unwrap()));
+        assert!(c.may_send_credentials(&Url::parse("https://reg.local:5000/token").unwrap()));
+        assert!(!c.may_send_credentials(&Url::parse("https://auth.example/token").unwrap()));
+        assert!(
+            c.may_send_credentials(&Url::parse("http://reg.local:5001/token").unwrap()),
+            "same host, different port"
+        );
     }
 }

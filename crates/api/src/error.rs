@@ -35,6 +35,9 @@ pub enum ApiError {
     /// The provider rate limited us (429).
     #[error("{0}")]
     RateLimited(String),
+    /// Login throttled (429); the client must wait before retrying.
+    #[error("{0}")]
+    TooManyRequests(String),
     /// Any other provider failure (502).
     #[error("{0}")]
     Upstream(String),
@@ -44,7 +47,7 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    fn status_and_code(&self) -> (StatusCode, &'static str) {
+    pub(crate) fn status_and_code(&self) -> (StatusCode, &'static str) {
         match self {
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
@@ -52,7 +55,9 @@ impl ApiError {
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Self::ProviderAuth(_) => (StatusCode::BAD_GATEWAY, "provider_unauthorized"),
-            Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+            Self::RateLimited(_) | Self::TooManyRequests(_) => {
+                (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+            }
             Self::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }

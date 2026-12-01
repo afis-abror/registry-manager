@@ -15,6 +15,8 @@ pub struct Model {
     pub password_hash: String,
     /// `admin` or `user`.
     pub role: String,
+    /// The user must set a new password before the API opens (seeded admin).
+    pub must_change_password: bool,
     /// Epoch millis.
     pub created_at: i64,
 }

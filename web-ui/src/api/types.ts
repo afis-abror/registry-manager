@@ -19,6 +19,8 @@ export interface Me {
   role: Role;
   admin: boolean;
   grants: Grant[];
+  /** Still on the seeded default password. */
+  must_change_password?: boolean;
 }
 
 /** `GET /api/users` entry. */
